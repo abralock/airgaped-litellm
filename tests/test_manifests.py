@@ -90,7 +90,7 @@ def test_netpols(base):
     pg = find(base, "NetworkPolicy", "litellm-postgres-ingress")
     assert pg["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "litellm-postgres"
     allowed = {f["podSelector"]["matchLabels"]["app.kubernetes.io/name"] for f in pg["spec"]["ingress"][0]["from"]}
-    assert allowed == {"litellm", "litellm-backup", "litellm-migrate", "litellm-key-expiry"}
+    assert allowed == {"litellm", "litellm-backup", "litellm-migrate", "litellm-key-expiry", "litellm-key-sharing"}
     assert pg["spec"]["ingress"][0]["ports"] == [{"port": 5432, "protocol": "TCP"}]
 
     eg = find(base, "NetworkPolicy", "litellm-egress-internal")
@@ -110,18 +110,42 @@ def test_service_and_ingress(base):
 
 
 def test_key_expiry_cronjob(base):
-    """LiteLLM leaves some keys without expiry (/user/new keys, /key/update duration=null).
-    A scheduled job gives every such key 90 days."""
+    """LiteLLM leaves some keys without expiry (/user/new keys, /key/update duration=null),
+    and keys from before the 30-day limit keep 90 days. A job caps every key at 30 days."""
     cj = find(base, "CronJob", "litellm-key-expiry")
     assert cj["spec"]["schedule"] == "*/10 * * * *"
     assert cj["spec"]["concurrencyPolicy"] == "Forbid"
     (c,) = containers(cj)
     script = " ".join(c["command"] + c.get("args", []))
     assert 'UPDATE "LiteLLM_VerificationToken"' in script
-    assert "expires IS NULL" in script
-    assert "interval '90 days'" in script
+    assert "SET expires = now() + interval '30 days'" in script
+    assert "WHERE expires IS NULL OR expires > now() + interval '30 days'" in script
+    assert "90 days" not in script
     labels = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
     assert labels["app.kubernetes.io/name"] == "litellm-key-expiry"
     pg = find(base, "NetworkPolicy", "litellm-postgres-ingress")
     allowed = {f["podSelector"]["matchLabels"]["app.kubernetes.io/name"] for f in pg["spec"]["ingress"][0]["from"]}
     assert "litellm-key-expiry" in allowed
+
+
+def test_key_sharing_report_cronjob(base):
+    """A nightly report lists keys used from several client addresses: a sign they are shared."""
+    cj = find(base, "CronJob", "litellm-key-sharing")
+    assert cj["spec"]["schedule"] == "0 3 * * *"
+    assert cj["spec"]["concurrencyPolicy"] == "Forbid"
+    (c,) = containers(cj)
+    assert c["image"].startswith("ghcr.io/abralock/airgaped-litellm-postgres")
+    env = env_of(c)
+    assert env["DAYS"]["value"] == "7"
+    assert env["MIN_ADDRESSES"]["value"] == "3"
+    assert env["PGPASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "litellm-postgres", "key": "POSTGRES_PASSWORD"}
+    script = " ".join(c["command"] + c.get("args", []))
+    assert '"LiteLLM_SpendLogs"' in script and "requester_ip_address" in script
+    # The ingress appends the address it saw; earlier entries are whatever the client sent.
+    assert "split_part(requester_ip_address, ',', -1)" in script
+    assert "possible shared key:" in script
+    pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert c["securityContext"]["allowPrivilegeEscalation"] is False
+    labels = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
+    assert labels["app.kubernetes.io/name"] == "litellm-key-sharing"

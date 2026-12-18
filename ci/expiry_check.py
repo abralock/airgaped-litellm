@@ -1,6 +1,6 @@
-"""kind e2e: every key ends up with an expiry of at most 90 days (stdlib only).
+"""kind e2e: every key ends up with an expiry of at most 30 days (stdlib only).
 
-  python3 ci/expiry_check.py make   --base-url URL --state FILE   # create keys LiteLLM leaves without expiry
+  python3 ci/expiry_check.py make   --base-url URL --state FILE   # create keys LiteLLM leaves without (or with a long) expiry
   python3 ci/expiry_check.py verify --base-url URL --state FILE   # after the litellm-key-expiry job ran
 Master key from LITELLM_MASTER_KEY.
 """
@@ -34,11 +34,16 @@ def make(base, master):
     status, upd = call(base, "POST", "/key/update", user["key"], {"key": gen["key"], "duration": None})
     print(f"/key/update duration=null by the owner -> {status}")
     keys["updated_to_no_expiry"] = gen["key"]
+    # LiteLLM refuses keys over 30 days, even from an admin; kind-e2e.sh gives this one
+    # 90 days in the database, like a key created before the 30-day limit.
+    status, old = call(base, "POST", "/key/generate", master, {"key_alias": "e2e-from-r2"})
+    assert status == 200, (status, old)
+    keys["created_before_30_day_limit"] = old["key"]
     return keys
 
 
 def verify(base, master, keys):
-    limit = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=90, hours=1)
+    limit = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30, hours=1)
     failed = 0
     for name, key in keys.items():
         status, info = call(base, "GET", f"/key/info?key={key}", master)

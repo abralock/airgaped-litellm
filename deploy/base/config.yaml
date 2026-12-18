@@ -44,14 +44,17 @@ litellm_settings:
     budget_duration: 30d
   # Keys created without limits get these...
   default_key_generate_params:
-    duration: 90d
-    max_budget: 50
+    duration: 30d
+    max_budget: 20
   # ...and no self-service key may exceed them.
   upperbound_key_generate_params:
-    duration: 90d
-    max_budget: 50
+    duration: 30d
+    max_budget: 20
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   store_model_in_db: false
+  # Record the client's address (from the ingress's X-Forwarded-For) instead of the
+  # ingress pod's, so the litellm-key-sharing report can tell callers apart.
+  use_x_forwarded_for: true

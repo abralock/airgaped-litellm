@@ -10,6 +10,7 @@ resources:
   - postgres
   - backup.yaml
   - key-expiry.yaml
+  - key-sharing.yaml
   - networkpolicies.yaml
   - ingress.yaml
 configMapGenerator:

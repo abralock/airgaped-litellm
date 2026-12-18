@@ -20,8 +20,13 @@ They live in `deploy/base/config.yaml` under `litellm_settings`:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `default_internal_user_params.max_budget` / `budget_duration` | `50` / `30d` | Each new user's spend limit (USD) and how often it resets |
-| `default_key_generate_params` | `duration: 90d`, `max_budget: 50` | Applied to keys created without limits |
-| `upperbound_key_generate_params` | `duration: 90d`, `max_budget: 50` | The most any self-service key may get |
+| `default_key_generate_params` | `duration: 30d`, `max_budget: 20` | Applied to keys created without limits |
+| `upperbound_key_generate_params` | `duration: 30d`, `max_budget: 20` | The most any self-service key may get |
+
+LiteLLM applies the upper bound to admins too. The `litellm-key-expiry` job (every 10
+minutes) also makes sure no key expires more than 30 days from now, including keys
+created before the limit was lowered and keys LiteLLM creates without an expiry. To change that, edit the interval in
+`deploy/base/key-expiry.yaml` together with `duration` above.
 
 Spend is estimated from LiteLLM's bundled price list. The image doesn't download price
 updates (that would need internet), so new models may show zero cost until you upgrade
@@ -43,7 +48,58 @@ content, so the pods restart with the new config automatically.
    before the new gateway pods start.
 
 To ship a fix without a LiteLLM upgrade (for example a manifest change), tag the same
-version with the next revision: `v1.110.3-r2`.
+version with the next revision: `v1.110.3-r3`.
+
+**Upgrading to `v1.110.3-r3`:** keys now last at most 30 days with a $20 budget. Within 10
+minutes of the rollout, existing keys that expire more than 30 days from now are cut to
+30 days from now, so people have a month to create new ones. Their budgets stay as
+they were until then. Tell users before you roll out ([users.md](users.md) has the new
+limits).
+
+## Shared keys
+
+A key works for anyone who has it, so the gateway can't stop people sharing keys, but it
+can notice. LiteLLM records the client address of every call. Every night at 03:00 UTC
+the `litellm-key-sharing` job lists keys used from 3 or more addresses in the last 7
+days, one line per key:
+
+```
+possible shared key: build-scripts owner=jane@example.com addresses=4 [10.1.2.3 10.1.7.9 10.4.0.2 10.4.0.8]
+key-sharing report: 1 key(s) used from 3 or more addresses in the last 7 days
+```
+
+Read the latest report:
+
+```sh
+kubectl -n litellm-prod get jobs -l app.kubernetes.io/name=litellm-key-sharing
+kubectl -n litellm-prod logs job/<latest litellm-key-sharing job>
+```
+
+Run it now with
+`kubectl -n litellm-prod create job --from=cronjob/litellm-key-sharing sharing-manual-$(date +%s)`.
+If your log platform collects pod logs, alert on lines starting `possible shared key:`.
+
+A listed key isn't proof of sharing: laptops change address between office, VPN and
+home, and one person may use several machines. Ask the owner first. If the key is
+shared, delete it in the UI (**Virtual Keys**), and invite the other people as users of
+their own. Change the window and threshold with `DAYS` and `MIN_ADDRESSES` in
+`deploy/base/key-sharing.yaml`.
+
+**Check once after installing** that LiteLLM sees real client addresses rather than one
+address for everyone (for example a load balancer in front of the ingress that doesn't
+pass the client address on):
+
+```sh
+kubectl -n litellm-prod exec litellm-postgres-0 -- psql -U litellm -d litellm -c \
+  "SELECT requester_ip_address, count(*) FROM \"LiteLLM_SpendLogs\" GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+```
+
+Calls from different people should show different addresses. If they all show the same
+one, the report can't tell callers apart: ask the cluster team how to keep the client
+address (for ingress-nginx behind a load balancer, `use-proxy-protocol` or
+`use-forwarded-headers` in its ConfigMap), then run the query again. The report uses the last address in
+`X-Forwarded-For`, the one the ingress added, so a client can't hide by sending a fake
+header.
 
 ## Backups and restore
 
