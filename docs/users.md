@@ -11,10 +11,14 @@ key. Your admin sends you an invite link to get started.
 
 Limits:
 
-- Each key expires after at most **90 days**. Create a new one when that happens.
-- Each key can spend at most **$50 in total**. This doesn't reset; create a new key when
+- Each key expires after at most **30 days**. Create a new one when that happens.
+- Each key can spend at most **$20 in total**. This doesn't reset; create a new key when
   it runs out.
 - All your keys together count against your own limit of **$50 every 30 days**.
+
+Your key is personal: don't share it, and don't put it in shared code or config. Its
+spend counts against your limit, and the gateway reports keys used from several
+computers to the admins. If a teammate needs access, ask your admin to invite them.
 
 Delete a key in the UI as soon as you stop using it, or if it may have leaked.
 

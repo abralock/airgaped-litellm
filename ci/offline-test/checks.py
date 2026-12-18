@@ -133,28 +133,28 @@ def fallback_to_corp():
         mock_fail_bedrock(False)
 
 
-def _expires_within_90_days(expires):
+def _expires_within_30_days(expires):
     expect(expires, "key has no expiry")
     when = dt.datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
     if when.tzinfo is None:
         when = when.replace(tzinfo=dt.timezone.utc)
-    limit = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=90, hours=1)
-    expect(when <= limit, f"key expires {when}, later than 90 days")
+    limit = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30, hours=1)
+    expect(when <= limit, f"key expires {when}, later than 30 days")
 
 
 def key_limits():
     status, body = call("POST", f"{BASE}/key/generate", state["user_key"], {})
     expect(status == 200, f"/key/generate {{}} -> {status} {body}")
-    _expires_within_90_days(body.get("expires"))
-    expect(body.get("max_budget") == 50, f"default max_budget is {body.get('max_budget')}")
+    _expires_within_30_days(body.get("expires"))
+    expect(body.get("max_budget") == 20, f"default max_budget is {body.get('max_budget')}")
 
     status, body = call("POST", f"{BASE}/key/generate", state["user_key"],
                         {"duration": "365d", "max_budget": 1000})
     if 400 <= status < 500:
         return
     expect(status == 200, f"/key/generate 365d -> {status} {body}")
-    _expires_within_90_days(body.get("expires"))
-    expect(body.get("max_budget") is not None and body["max_budget"] <= 50,
+    _expires_within_30_days(body.get("expires"))
+    expect(body.get("max_budget") is not None and body["max_budget"] <= 20,
            f"over-limit key got max_budget {body.get('max_budget')}")
 
 

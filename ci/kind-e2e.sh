@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the Kubernetes manifests on a throwaway kind cluster:
-# secrets (as docs/rollout.md creates them) -> database step -> gateway -> smoke test -> backup.
+# secrets (as docs/rollout.md creates them) -> database step -> gateway -> smoke test ->
+# key expiry -> key-sharing report -> backup.
 # Usage: ci/kind-e2e.sh   (IMAGE=... to test another tag; KEEP_CLUSTER=1 to keep it)
 set -euo pipefail
 
@@ -85,11 +86,31 @@ echo "$out"
 step "every key gets an expiry (litellm-key-expiry job)"
 state="$(mktemp)"
 LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/expiry_check.py" make --base-url http://127.0.0.1:14000 --state "$state"
+"${k[@]}" exec litellm-postgres-0 -- psql -v ON_ERROR_STOP=1 -U litellm -d litellm -c \
+  "UPDATE \"LiteLLM_VerificationToken\" SET expires = now() + interval '90 days' WHERE key_alias = 'e2e-from-r2'"
 "${k[@]}" create job --from=cronjob/litellm-key-expiry expiry-now
 "${k[@]}" wait --for=condition=complete job/expiry-now --timeout=300s
 "${k[@]}" logs job/expiry-now
 LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/expiry_check.py" verify --base-url http://127.0.0.1:14000 --state "$state"
 rm -f "$state"
+
+step "key-sharing report flags a key used from several addresses (litellm-key-sharing job)"
+LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/key_sharing_check.py" --base-url http://127.0.0.1:14000
+report=""
+# Spend logs are written in batches, so allow a few runs for the calls to show up.
+for attempt in 1 2 3 4 5 6; do
+  "${k[@]}" create job --from=cronjob/litellm-key-sharing "sharing-$attempt" >/dev/null
+  "${k[@]}" wait --for=condition=complete "job/sharing-$attempt" --timeout=120s
+  report="$("${k[@]}" logs "job/sharing-$attempt")"
+  grep -q '^possible shared key: e2e-shared ' <<<"$report" && break
+  sleep 10
+done
+echo "$report"
+grep -q '^possible shared key: e2e-shared owner=shared-key-owner@example.com addresses=3 \[198.51.100.1 198.51.100.2 198.51.100.3\]$' <<<"$report" \
+  || { echo "FAIL the shared key was not reported with its three addresses"; exit 1; }
+if grep -q 'e2e-single' <<<"$report"; then echo "FAIL a key used from one address was reported"; exit 1; fi
+grep -q '^key-sharing report: 1 key(s) used from 3 or more addresses in the last 7 days$' <<<"$report" \
+  || { echo "FAIL unexpected report summary"; exit 1; }
 
 step "backup and restore check"
 "${k[@]}" create job --from=cronjob/litellm-backup backup-now

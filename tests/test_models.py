@@ -42,3 +42,22 @@ def test_local_test_image_matches_the_dockerfile():
 
 def test_local_env_is_not_committed():
     assert "local-test/.env" in (ROOT / ".gitignore").read_text().splitlines()
+
+
+def test_key_limits_are_30_days_and_20_dollars():
+    settings = BASE["litellm_settings"]
+    for params in ("default_key_generate_params", "upperbound_key_generate_params"):
+        assert settings[params]["duration"] == "30d", params
+        assert settings[params]["max_budget"] == 20, params
+
+
+def test_client_address_comes_from_the_ingress():
+    """Behind an ingress the TCP peer is the ingress pod; X-Forwarded-For has the client."""
+    assert BASE["general_settings"]["use_x_forwarded_for"] is True
+
+
+def test_user_docs_state_the_key_limits():
+    users = (ROOT / "docs/users.md").read_text()
+    assert "at most **30 days**" in users
+    assert "at most **$20 in total**" in users
+    assert "90 days" not in users and "$50 in total" not in users

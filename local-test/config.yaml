@@ -22,11 +22,11 @@ litellm_settings:
     max_budget: 50
     budget_duration: 30d
   default_key_generate_params:
-    duration: 90d
-    max_budget: 50
+    duration: 30d
+    max_budget: 20
   upperbound_key_generate_params:
-    duration: 90d
-    max_budget: 50
+    duration: 30d
+    max_budget: 20
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

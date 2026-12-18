@@ -1,6 +1,8 @@
-# Every key must expire. LiteLLM applies the 90-day default to keys from /key/generate,
-# but not to the key /user/new creates, and a key's owner can clear its expiry with
-# /key/update {"duration": null}. This job gives any key without an expiry 90 days.
+# No key may live longer than 30 days. LiteLLM applies the 30-day limit to keys from
+# /key/generate, but not to the key /user/new creates, a key's owner can clear its expiry
+# with /key/update {"duration": null}, and keys created before the limit was lowered keep
+# their old expiry. This job gives any key without an expiry, or expiring more than
+# 30 days from now, 30 days from now.
 # (UI login sessions are stored with a 24-hour expiry and are not touched.)
 apiVersion: batch/v1
 kind: CronJob
@@ -36,8 +38,8 @@ spec:
               args:
                 - >-
                   UPDATE "LiteLLM_VerificationToken"
-                  SET expires = now() + interval '90 days'
-                  WHERE expires IS NULL
+                  SET expires = now() + interval '30 days'
+                  WHERE expires IS NULL OR expires > now() + interval '30 days'
               env:
                 - name: PGPASSWORD
                   valueFrom:

@@ -53,3 +53,12 @@ def test_aws_setup_matches_current_bedrock():
     assert "aws iam create-access-key" in step1
     assert "AmazonBedrockLimitedAccess" in step1
     assert "bedrock-runtime.us-east-1.amazonaws.com/model/us.anthropic.claude-sonnet-5/converse" in step1
+
+
+def test_operations_explains_the_key_sharing_report():
+    ops = (ROOT / "docs/operations.md").read_text()
+    section = ops.split("## Shared keys", 1)[1].split("\n## ", 1)[0]
+    assert "cronjob/litellm-key-sharing" in section
+    assert "possible shared key:" in section
+    assert "MIN_ADDRESSES" in section and "DAYS" in section
+    assert 'FROM \\"LiteLLM_SpendLogs\\"' in section  # the address check an operator runs once
