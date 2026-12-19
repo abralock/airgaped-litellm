@@ -17,12 +17,31 @@ def test_sonnet_is_sonnet_5():
     assert bedrock_models(BASE)["bedrock/claude-sonnet"] == "us.anthropic.claude-sonnet-5"
 
 
+def test_deepseek_is_v3_2_on_demand():
+    """DeepSeek V3.2 has no us. profile in us-east-1: it's called directly."""
+    assert bedrock_models(BASE)["bedrock/deepseek"] == "deepseek.v3.2"
+
+
+def test_deepseek_has_no_fallback():
+    fallbacks = {k for f in BASE["router_settings"]["fallbacks"] for k in f}
+    assert "bedrock/deepseek" not in fallbacks
+
+
 def test_iam_policy_covers_every_bedrock_model():
     rollout = (ROOT / "docs/rollout.md").read_text()
-    for profile in bedrock_models(BASE).values():
-        base_model = profile.split(".", 1)[1]  # us.anthropic.x -> anthropic.x
-        assert f"inference-profile/{profile}\"" in rollout, profile
-        assert f"foundation-model/{base_model}\"" in rollout, base_model
+    for model_id in bedrock_models(BASE).values():
+        if model_id.startswith("us."):  # cross-region profile: the profile plus the model in any region
+            base_model = model_id.split(".", 1)[1]  # us.anthropic.x -> anthropic.x
+            assert f"inference-profile/{model_id}\"" in rollout, model_id
+            assert f"arn:aws:bedrock:*::foundation-model/{base_model}\"" in rollout, base_model
+        else:  # on-demand in us-east-1
+            assert f"arn:aws:bedrock:us-east-1::foundation-model/{model_id}\"" in rollout, model_id
+
+
+def test_user_docs_list_every_model():
+    users = (ROOT / "docs/users.md").read_text()
+    for name in (m["model_name"] for m in BASE["model_list"]):
+        assert f"| `{name}` |" in users, name
 
 
 def test_local_test_uses_the_same_bedrock_models():

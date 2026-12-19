@@ -81,7 +81,7 @@ for _ in $(seq 30); do
 done
 out="$(LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/scripts/smoke_test.py" --base-url http://127.0.0.1:14000)"
 echo "$out"
-[ "$(grep -c '^PASS ' <<<"$out")" -eq 4 ] || { echo "FAIL expected 4 PASS lines"; exit 1; }
+[ "$(grep -c '^PASS ' <<<"$out")" -eq 5 ] || { echo "FAIL expected 5 PASS lines"; exit 1; }
 
 step "every key gets an expiry (litellm-key-expiry job)"
 state="$(mktemp)"

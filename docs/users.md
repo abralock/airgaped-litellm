@@ -27,6 +27,7 @@ Delete a key in the UI as soon as you stop using it, or if it may have leaked.
 | --- | --- |
 | `bedrock/claude-sonnet` | Claude Sonnet on AWS Bedrock. Falls back to `corp/claude-sonnet` if Bedrock fails |
 | `bedrock/claude-haiku` | Claude Haiku on AWS Bedrock (faster, cheaper). Falls back to `corp/claude-haiku` |
+| `bedrock/deepseek` | DeepSeek V3.2 on AWS Bedrock: the cheapest, about a third of Claude Haiku's price. No fallback |
 | `corp/claude-sonnet` | Claude Sonnet through the corporate LiteLLM |
 | `corp/claude-haiku` | Claude Haiku through the corporate LiteLLM |
 

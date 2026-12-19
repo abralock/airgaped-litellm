@@ -15,6 +15,12 @@ model_list:
     litellm_params:
       model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
       aws_region_name: us-east-1
+  # DeepSeek V3.2: about a third of Claude Haiku's price. In us-east-1 it's called directly
+  # (on-demand), not through a us. profile. No corporate twin, so no fallback.
+  - model_name: bedrock/deepseek
+    litellm_params:
+      model: bedrock/deepseek.v3.2
+      aws_region_name: us-east-1
 
   # --- Corporate LiteLLM, through the upstream key in CORP_LITELLM_KEY ------------------
   # Replace with the model names your corporate LiteLLM exposes (GET <CORP_LITELLM_URL>/v1/models).
