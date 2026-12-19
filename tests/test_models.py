@@ -87,3 +87,12 @@ def test_user_docs_state_the_key_limits():
     assert "at most **30 days**" in users
     assert "no spending limit" in users
     assert "$20" not in users and "$50" not in users
+
+
+def test_readme_kubernetes_tryout_uses_the_local_test_release():
+    """The README's kind walkthrough and local-test/ must try the same release."""
+    readme = (ROOT / "README.md").read_text()
+    assert "## Try it on Kubernetes on your PC" in readme
+    compose = yaml.safe_load((ROOT / "local-test/compose.yaml").read_text())
+    tag = compose["services"]["litellm"]["image"].rsplit(":", 1)[1]
+    assert f"TAG={tag};" in readme, tag
