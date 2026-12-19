@@ -53,7 +53,7 @@ everything. The port is 4001, and it only listens on `127.0.0.1`.
 **No working Bedrock account?** The local config also has `local/llama`, a free model
 running on your PC through [Ollama](https://ollama.com). Install Ollama, run
 `ollama pull llama3.2:1b`, and leave the Bedrock key in `.env` as the placeholder. It has a
-made-up price ($1 per 1,000 tokens) so you can watch spend and budgets work:
+made-up price ($1 per 1,000 tokens) so you can watch spend add up:
 
 ```sh
 curl -s localhost:4001/v1/chat/completions -H "Authorization: Bearer sk-<your key>" \

@@ -40,16 +40,13 @@ litellm_settings:
   # New users (invited through the UI) can create, view and delete their own keys.
   default_internal_user_params:
     user_role: internal_user
-    max_budget: 50
-    budget_duration: 30d
-  # Keys created without limits get these...
+  # No spending limits: spend is still recorded per key and user, and the nightly
+  # litellm-key-sharing report watches for misused keys. Keys do expire: 30 days by default...
   default_key_generate_params:
     duration: 30d
-    max_budget: 20
-  # ...and no self-service key may exceed them.
+  # ...and nobody can create a longer-lived one.
   upperbound_key_generate_params:
     duration: 30d
-    max_budget: 20
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

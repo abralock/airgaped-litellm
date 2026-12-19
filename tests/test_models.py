@@ -50,11 +50,12 @@ def test_local_env_is_not_committed():
     assert "local-test/.env" in (ROOT / ".gitignore").read_text().splitlines()
 
 
-def test_key_limits_are_30_days_and_20_dollars():
+def test_keys_last_30_days_and_nothing_has_a_budget():
+    """Spend isn't capped (v1.110.3-r5); a key's lifetime still is."""
     settings = BASE["litellm_settings"]
     for params in ("default_key_generate_params", "upperbound_key_generate_params"):
-        assert settings[params]["duration"] == "30d", params
-        assert settings[params]["max_budget"] == 20, params
+        assert settings[params] == {"duration": "30d"}, params
+    assert settings["default_internal_user_params"] == {"user_role": "internal_user"}
 
 
 def test_client_address_comes_from_the_ingress():
@@ -65,5 +66,5 @@ def test_client_address_comes_from_the_ingress():
 def test_user_docs_state_the_key_limits():
     users = (ROOT / "docs/users.md").read_text()
     assert "at most **30 days**" in users
-    assert "at most **$20 in total**" in users
-    assert "90 days" not in users and "$50 in total" not in users
+    assert "no spending limit" in users
+    assert "$20" not in users and "$50" not in users

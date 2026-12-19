@@ -63,3 +63,11 @@ def test_operations_explains_the_key_sharing_report():
     assert "MIN_ADDRESSES" in section and "DAYS" in section
     assert "(unknown key: master, deleted or invalid)" in section
     assert 'FROM \\"LiteLLM_SpendLogs\\"' in section  # the address check an operator runs once
+
+
+def test_operations_explains_removing_existing_budgets():
+    """r5 drops budgets from the config; users and keys created earlier keep theirs until cleared."""
+    ops = (ROOT / "docs/operations.md").read_text()
+    note = ops.split("**Upgrading to `v1.110.3-r5`:**", 1)[1].split("\n\n**", 1)[0]
+    assert 'UPDATE \\"LiteLLM_UserTable\\" SET max_budget = NULL' in note
+    assert 'UPDATE \\"LiteLLM_VerificationToken\\" SET max_budget = NULL' in note
