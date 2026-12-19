@@ -50,6 +50,28 @@ Then open http://localhost:4001/ui (user `admin`, password: your master key), cr
 and call the models as in [docs/users.md](docs/users.md). `docker compose down -v` removes
 everything. The port is 4001, and it only listens on `127.0.0.1`.
 
+**No working Bedrock account?** The local config also has `local/llama`, a free model
+running on your PC through [Ollama](https://ollama.com). Install Ollama, run
+`ollama pull llama3.2:1b`, and leave the Bedrock key in `.env` as the placeholder. It has a
+made-up price ($1 per 1,000 tokens) so you can watch spend and budgets work:
+
+```sh
+curl -s localhost:4001/v1/chat/completions -H "Authorization: Bearer sk-<your key>" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"local/llama","messages":[{"role":"user","content":"hi"}]}'
+```
+
+To test the shared-key report, call with a made-up `-H "X-Forwarded-For: 10.0.0.1"` (then
+`.2`, `.3`): locally there's no ingress, so you can pretend to be different machines. Then
+run the report's query against the local database:
+
+```sh
+sed -n "/<<'SQL'/,/^ *SQL$/p" ../deploy/base/key-sharing.yaml | sed '1d;$d' | \
+  docker compose exec -T postgres psql -U litellm -d litellm -At -v days=7 -v min_addresses=3
+```
+
+`local/llama` exists only in `local-test/`; the Kubernetes config doesn't have it.
+
 ## Docs
 
 - [docs/rollout.md](docs/rollout.md): AWS setup, importing images into Harbor, first install and upgrades.
