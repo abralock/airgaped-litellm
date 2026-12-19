@@ -19,9 +19,14 @@ They live in `deploy/base/config.yaml` under `litellm_settings`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `default_internal_user_params.max_budget` / `budget_duration` | `50` / `30d` | Each new user's spend limit (USD) and how often it resets |
-| `default_key_generate_params` | `duration: 30d`, `max_budget: 20` | Applied to keys created without limits |
-| `upperbound_key_generate_params` | `duration: 30d`, `max_budget: 20` | The most any self-service key may get |
+| `default_internal_user_params` | `user_role: internal_user` | New users' role. No spending limit |
+| `default_key_generate_params` | `duration: 30d` | Applied to keys created without an expiry |
+| `upperbound_key_generate_params` | `duration: 30d` | The longest any key may last |
+
+There are no budgets: spend is still recorded per key and per user (**Usage** in the UI),
+and the [shared-key report](#shared-keys) watches for misused keys. To cap spend again,
+add `max_budget` (USD) and `budget_duration` to `default_internal_user_params`, and
+`max_budget` to the two key settings, then set limits on existing users and keys in the UI.
 
 LiteLLM applies the upper bound to admins too. The `litellm-key-expiry` job (every 10
 minutes) also makes sure no key expires more than 30 days from now, including keys
@@ -48,7 +53,7 @@ content, so the pods restart with the new config automatically.
    before the new gateway pods start.
 
 To ship a fix without a LiteLLM upgrade (for example a manifest change), tag the same
-version with the next revision: `v1.110.3-r5`.
+version with the next revision: `v1.110.3-r6`.
 
 **Upgrading to `v1.110.3-r3`:** keys now last at most 30 days with a $20 budget. Within 10
 minutes of the rollout, existing keys that expire more than 30 days from now are cut to
@@ -59,6 +64,21 @@ limits).
 **Upgrading to `v1.110.3-r4`:** only the shared-key report changes. Calls made with a key
 that isn't in the database are now listed as `(unknown key: master, deleted or invalid)`
 instead of `(master key or deleted key)`. Update any log alert that matches the old text.
+
+**Upgrading to `v1.110.3-r5`:** budgets are gone (keys still expire after 30 days). New
+users and keys get no budget, but users and keys created earlier keep the $50 / $20
+stored with them. After the rollout, clear those once and restart the gateway so it
+drops cached limits:
+
+```sh
+kubectl -n litellm-prod exec litellm-postgres-0 -- psql -U litellm -d litellm \
+  -c "UPDATE \"LiteLLM_UserTable\" SET max_budget = NULL, budget_duration = NULL, budget_reset_at = NULL WHERE max_budget IS NOT NULL" \
+  -c "UPDATE \"LiteLLM_VerificationToken\" SET max_budget = NULL, budget_duration = NULL, budget_reset_at = NULL WHERE max_budget IS NOT NULL"
+kubectl -n litellm-prod rollout restart deploy/litellm
+```
+
+This removes every user and key budget, including any an admin set by hand. Expiry
+dates don't change.
 
 ## Shared keys
 

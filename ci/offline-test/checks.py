@@ -143,19 +143,17 @@ def _expires_within_30_days(expires):
 
 
 def key_limits():
+    """Keys expire within 30 days; there are no budgets (v1.110.3-r5)."""
     status, body = call("POST", f"{BASE}/key/generate", state["user_key"], {})
     expect(status == 200, f"/key/generate {{}} -> {status} {body}")
     _expires_within_30_days(body.get("expires"))
-    expect(body.get("max_budget") == 20, f"default max_budget is {body.get('max_budget')}")
+    expect(body.get("max_budget") is None, f"default max_budget is {body.get('max_budget')}")
 
-    status, body = call("POST", f"{BASE}/key/generate", state["user_key"],
-                        {"duration": "365d", "max_budget": 1000})
+    status, body = call("POST", f"{BASE}/key/generate", state["user_key"], {"duration": "365d"})
     if 400 <= status < 500:
         return
     expect(status == 200, f"/key/generate 365d -> {status} {body}")
     _expires_within_30_days(body.get("expires"))
-    expect(body.get("max_budget") is not None and body["max_budget"] <= 20,
-           f"over-limit key got max_budget {body.get('max_budget')}")
 
 
 def unknown_model_rejected():

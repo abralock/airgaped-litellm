@@ -28,14 +28,10 @@ litellm_settings:
   drop_params: true
   default_internal_user_params:
     user_role: internal_user
-    max_budget: 50
-    budget_duration: 30d
   default_key_generate_params:
     duration: 30d
-    max_budget: 20
   upperbound_key_generate_params:
     duration: 30d
-    max_budget: 20
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
