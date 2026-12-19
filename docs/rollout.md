@@ -29,8 +29,9 @@ form before they can be called:
 
 AWS recommends against long-term API keys in production, so give LiteLLM a dedicated IAM
 user with an access key and this policy. The `us.` inference profiles route requests to
-several US regions, so the foundation-model resources use `*` for the region. If you change
-the models in `config.yaml`, change the policy to match.
+several US regions, so their foundation-model resources use `*` for the region. DeepSeek
+V3.2 is called directly in us-east-1, so it has its own statement. If you change the models
+in `config.yaml`, change the policy to match.
 
 ```json
 {
@@ -45,6 +46,14 @@ the models in `config.yaml`, change the policy to match.
         "arn:aws:bedrock:us-east-1:REPLACE_ME_AWS_ACCOUNT_ID:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
         "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5",
         "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+      ]
+    },
+    {
+      "Sid": "InvokeDeepSeekInUsEast1",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:us-east-1::foundation-model/deepseek.v3.2"
       ]
     }
   ]
@@ -98,7 +107,8 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 ```
 
 A reply with `pong` means the credential and model are ready. Repeat with
-`us.anthropic.claude-haiku-4-5-20251001-v1:0` to check the Haiku form went through.
+`us.anthropic.claude-haiku-4-5-20251001-v1:0` to check the Haiku form went through, and
+with `deepseek.v3.2` for DeepSeek.
 
 Finally, make sure the cluster can reach `https://bedrock-runtime.us-east-1.amazonaws.com`
 (directly, or through your proxy: see step 4).
@@ -111,7 +121,7 @@ digests, so import the images **with all platforms and digests unchanged**. With
 scan it there, then push it to your Harbor project:
 
 ```sh
-TAG=v1.110.3-r5
+TAG=v1.110.3-r6
 HARBOR=harbor.example.internal/platform       # your Harbor project
 LITELLM_DIGEST=sha256:<from the release notes>
 POSTGRES_DIGEST=sha256:<from the release notes>

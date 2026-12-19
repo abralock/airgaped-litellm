@@ -9,10 +9,11 @@ The gateway reaches models two ways:
 
 | Model names | Backend | Credential (in a Kubernetes Secret) |
 | --- | --- | --- |
-| `bedrock/claude-sonnet`, `bedrock/claude-haiku` | AWS Bedrock, us-east-1 | IAM access key (production) or Bedrock API key (testing) |
+| `bedrock/claude-sonnet`, `bedrock/claude-haiku`, `bedrock/deepseek` | AWS Bedrock, us-east-1 | IAM access key (production) or Bedrock API key (testing) |
 | `corp/claude-sonnet`, `corp/claude-haiku` | Your corporate LiteLLM | Its `sk-...` key |
 
-If a Bedrock call fails, the same request is retried through the `corp/` twin.
+If a Claude call to Bedrock fails, the same request is retried through the `corp/` twin.
+`bedrock/deepseek` (DeepSeek V3.2, the cheapest) has no twin and no fallback.
 
 > **Shared upstream key.** Every user's `corp/` traffic reaches the corporate LiteLLM under
 > the single key in `CORP_LITELLM_KEY` and counts against its budget. Make sure your

@@ -53,7 +53,7 @@ content, so the pods restart with the new config automatically.
    before the new gateway pods start.
 
 To ship a fix without a LiteLLM upgrade (for example a manifest change), tag the same
-version with the next revision: `v1.110.3-r6`.
+version with the next revision: `v1.110.3-r7`.
 
 **Upgrading to `v1.110.3-r3`:** keys now last at most 30 days with a $20 budget. Within 10
 minutes of the rollout, existing keys that expire more than 30 days from now are cut to
@@ -79,6 +79,11 @@ kubectl -n litellm-prod rollout restart deploy/litellm
 
 This removes every user and key budget, including any an admin set by hand. Expiry
 dates don't change.
+
+**Upgrading to `v1.110.3-r6`:** adds `bedrock/deepseek` (DeepSeek V3.2). **Before** the
+rollout, add the `InvokeDeepSeekInUsEast1` statement from [rollout.md](rollout.md) step 1
+to the gateway's IAM policy, or DeepSeek calls fail with `AccessDeniedException`. With a
+Bedrock API key (test) nothing changes. Existing keys can use it right away.
 
 ## Shared keys
 

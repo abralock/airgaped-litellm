@@ -19,7 +19,7 @@ MASTER = os.environ["LITELLM_MASTER_KEY"]
 EXPECT_AUTH = os.environ["EXPECT_AUTH"]
 STARTED = time.monotonic()
 
-MODELS = {"bedrock/claude-sonnet", "bedrock/claude-haiku", "corp/claude-sonnet", "corp/claude-haiku"}
+MODELS = {"bedrock/claude-sonnet", "bedrock/claude-haiku", "bedrock/deepseek", "corp/claude-sonnet", "corp/claude-haiku"}
 SONNET_PROFILE = "us.anthropic.claude-sonnet-5"
 
 state = {}
@@ -124,6 +124,24 @@ def chat_via_bedrock():
         expect(auth.startswith("AWS4-HMAC-SHA256 Credential=AKIATESTONLY"), f"expected SigV4, got {auth[:40]!r}")
 
 
+def deepseek_on_demand_without_fallback():
+    """bedrock/deepseek calls deepseek.v3.2 directly; when Bedrock fails it fails, not falls back."""
+    mock_clear()
+    status, content, body = chat("bedrock/deepseek", state["user_key"])
+    expect(status == 200 and "pong from bedrock" in (content or ""), f"{status} {body}")
+    paths = [r["path"] for r in mock_requests()]
+    expect("/model/deepseek.v3.2/converse" in paths, f"mock saw {paths}")
+    mock_fail_bedrock(True)
+    mock_clear()
+    try:
+        status, content, body = chat("bedrock/deepseek", state["user_key"])
+    finally:
+        mock_fail_bedrock(False)
+    expect(status >= 400, f"expected an error while Bedrock fails, got {status} {content!r}")
+    corp = [r for r in mock_requests() if r["path"].endswith("/chat/completions")]
+    expect(not corp, f"bedrock/deepseek fell back to corp: {corp}")
+
+
 def fallback_to_corp():
     mock_fail_bedrock(True)
     try:
@@ -206,7 +224,7 @@ def _run_smoke(*args):
 def smoke_script():
     code, out = _run_smoke()
     passes = [line for line in out.splitlines() if line.startswith("PASS ")]
-    expect(code == 0 and len(passes) == 4, f"exit {code}, {len(passes)} PASS lines:\n{out}")
+    expect(code == 0 and len(passes) == 5, f"exit {code}, {len(passes)} PASS lines:\n{out}")
 
     # A broken Bedrock path must show as FAIL, not pass silently through the corp/ fallback.
     mock_fail_bedrock(True)
@@ -214,7 +232,7 @@ def smoke_script():
         code, out = _run_smoke()
         lines = out.splitlines()
         expect(code == 1, f"expected exit 1 while Bedrock fails, got {code}:\n{out}")
-        for model in ("bedrock/claude-sonnet", "bedrock/claude-haiku"):
+        for model in ("bedrock/claude-sonnet", "bedrock/claude-haiku", "bedrock/deepseek"):
             expect(any(line.startswith(f"FAIL {model}") for line in lines), f"no 'FAIL {model}':\n{out}")
         for model in ("corp/claude-sonnet", "corp/claude-haiku"):
             expect(any(line.startswith(f"PASS {model}") for line in lines), f"no 'PASS {model}':\n{out}")
@@ -243,7 +261,7 @@ def no_outbound_network():
 
 
 CHECKS = [ready_in_time, create_user_and_key, chat_via_corp, chat_via_bedrock,
-          fallback_to_corp, key_limits, unknown_model_rejected, passthrough_blocked, ui_offline, smoke_script,
+          deepseek_on_demand_without_fallback, fallback_to_corp, key_limits, unknown_model_rejected, passthrough_blocked, ui_offline, smoke_script,
           no_outbound_network]
 
 
