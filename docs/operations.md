@@ -48,13 +48,17 @@ content, so the pods restart with the new config automatically.
    before the new gateway pods start.
 
 To ship a fix without a LiteLLM upgrade (for example a manifest change), tag the same
-version with the next revision: `v1.110.3-r3`.
+version with the next revision: `v1.110.3-r5`.
 
 **Upgrading to `v1.110.3-r3`:** keys now last at most 30 days with a $20 budget. Within 10
 minutes of the rollout, existing keys that expire more than 30 days from now are cut to
 30 days from now, so people have a month to create new ones. Their budgets stay as
 they were until then. Tell users before you roll out ([users.md](users.md) has the new
 limits).
+
+**Upgrading to `v1.110.3-r4`:** only the shared-key report changes. Calls made with a key
+that isn't in the database are now listed as `(unknown key: master, deleted or invalid)`
+instead of `(master key or deleted key)`. Update any log alert that matches the old text.
 
 ## Shared keys
 
@@ -67,6 +71,11 @@ days, one line per key:
 possible shared key: build-scripts owner=jane@example.com addresses=4 [10.1.2.3 10.1.7.9 10.4.0.2 10.4.0.8]
 key-sharing report: 1 key(s) used from 3 or more addresses in the last 7 days
 ```
+
+A line for `(unknown key: master, deleted or invalid)` means calls with a key the gateway
+doesn't know: the master key, a deleted key, or a mistyped or guessed one (LiteLLM logs
+refused calls too). From several addresses, check whether the master key has leaked, or
+whether someone is trying keys.
 
 Read the latest report:
 

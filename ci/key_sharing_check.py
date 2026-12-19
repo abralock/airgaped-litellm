@@ -4,6 +4,8 @@
 Creates two keys and calls a model with each, sending X-Forwarded-For as an ingress would:
   e2e-shared  three different client addresses              -> must be reported
   e2e-single  one client address, behind faked earlier hops  -> must not be reported
+And calls with a key that was never issued, from three addresses (refused, but logged)
+                                                            -> reported as an unknown key
 Master key from LITELLM_MASTER_KEY.
 """
 import argparse
@@ -18,6 +20,9 @@ CALLS = {
     "e2e-shared": ["198.51.100.1", "198.51.100.2", "203.0.113.50, 198.51.100.3"],
     "e2e-single": ["192.0.2.1, 198.51.100.9", "192.0.2.2, 198.51.100.9", "192.0.2.3, 198.51.100.9"],
 }
+
+UNKNOWN_KEY = "sk-e2e-never-issued"
+UNKNOWN_KEY_ADDRESSES = ["198.51.100.21", "198.51.100.22", "198.51.100.23"]
 
 
 def call(base, path, key, body, forwarded_for=None):
@@ -52,6 +57,13 @@ def main():
                                forwarded_for)
             assert status == 200, (alias, forwarded_for, status, out)
         print(f"{alias}: {len(addresses)} calls")
+    for forwarded_for in UNKNOWN_KEY_ADDRESSES:
+        status, out = call(args.base_url, "/v1/chat/completions", UNKNOWN_KEY,
+                           {"model": "bedrock/claude-haiku", "max_tokens": 8,
+                            "messages": [{"role": "user", "content": "ping"}]},
+                           forwarded_for)
+        assert status in (400, 401, 403), (forwarded_for, status, out)
+    print(f"unknown key: {len(UNKNOWN_KEY_ADDRESSES)} refused calls")
     return 0
 
 

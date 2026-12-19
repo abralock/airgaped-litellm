@@ -53,7 +53,7 @@ spec:
                     HAVING count(DISTINCT address) >= :min_addresses
                   )
                   SELECT 'possible shared key: '
-                         || coalesce(t.key_alias, t.key_name, '(master key or deleted key)')
+                         || coalesce(t.key_alias, t.key_name, '(unknown key: master, deleted or invalid)')
                          || ' owner=' || coalesce(u.user_email, t.user_id, 'unknown')
                          || ' addresses=' || s.addresses || ' [' || s.list || ']'
                   FROM shared s
