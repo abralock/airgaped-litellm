@@ -31,6 +31,12 @@ def test_local_test_uses_the_same_bedrock_models():
     assert local["litellm_settings"] == BASE["litellm_settings"]
 
 
+def test_local_test_uses_the_same_general_settings():
+    # Includes use_x_forwarded_for: without it the local copy can't simulate different callers.
+    local = yaml.safe_load((ROOT / "local-test/config.yaml").read_text())
+    assert local["general_settings"] == BASE["general_settings"]
+
+
 def test_local_test_image_matches_the_dockerfile():
     version = re.search(r"^ARG LITELLM_VERSION=(\S+)", (ROOT / "Dockerfile").read_text(), re.M).group(1)
     compose = yaml.safe_load((ROOT / "local-test/compose.yaml").read_text())
