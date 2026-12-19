@@ -83,6 +83,42 @@ Bedrock API key, replace the two `AWS_*` lines in step 3 with
 kubectl and the GitHub CLI. Run steps 1 to 5 in one terminal: later steps reuse the
 variables.
 
+### What kind is
+
+[kind](https://kind.sigs.k8s.io) ("**K**ubernetes **in** **D**ocker") builds a complete,
+real Kubernetes cluster inside a Docker container on your PC, so you can practise without
+servers. A real cluster is several servers: a control plane (the "brain" that decides what
+runs where) and machines that run your containers. kind fakes the servers: each one is a
+Docker container.
+
+```
+Your PC
+└─ Docker
+   ├─ container: litellm-local-control-plane   ← kind made this; it IS the whole "server":
+   │    ├─ the Kubernetes brain (API, scheduler, …)
+   │    └─ your pods: litellm, litellm-postgres-0, CronJobs…   (containers inside a container)
+   │
+   └─ container: <other>-control-plane          ← any other kind cluster: completely separate
+```
+
+That's why `kind create cluster` takes about a minute and `kind delete cluster` wipes
+everything at once: it starts and removes one Docker container.
+
+| | What it is | Where it runs | Cost |
+| --- | --- | --- | --- |
+| Docker Compose (`local-test/`) | Runs containers; not Kubernetes | Your PC | Free |
+| **kind** | Real Kubernetes; the servers are Docker containers | Your PC | Free |
+| k3s | Real Kubernetes, small enough for one server | One Linux server, e.g. an EC2 instance | A small EC2 instance |
+| Amazon EKS | Real Kubernetes, managed by AWS | AWS | Cluster fee plus servers, load balancer, NAT |
+| Your company's cluster | Real Kubernetes, run by your company | Company servers | — |
+| k9s | Not a cluster: a terminal screen for looking at and managing any of the above | Your terminal | Free |
+
+The same YAML files and `kubectl` commands work on kind as on the company cluster, so an
+install practised here is the one you'll do there. kind is for practice and testing only:
+it lives on your PC, nobody else can reach it, and it's gone when you delete it. This
+repository's CI uses it the same way (`ci/kind-e2e.sh`): a throwaway cluster on every
+change, tested, then deleted.
+
 **1. Get the release bundle and check it.** Start inside your clone of this repository,
 so `REPO` finds `local-test/.env`:
 
@@ -200,9 +236,8 @@ you a fresh database: log in and create new keys.
 
 Kubernetes runs containers, like Docker Compose, but you describe what you want in YAML
 files and Kubernetes keeps it that way: it restarts what crashes and replaces what goes
-missing. A real cluster is a group of servers; kind fakes one inside a single Docker
-container on your PC (`litellm-local-control-plane` in `docker ps`), and everything
-below runs in it.
+missing. On kind, everything below runs inside the one Docker container
+`litellm-local-control-plane` ([What kind is](#what-kind-is)).
 
 ```
 Your PC
