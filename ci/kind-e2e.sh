@@ -102,14 +102,17 @@ for attempt in 1 2 3 4 5 6; do
   "${k[@]}" create job --from=cronjob/litellm-key-sharing "sharing-$attempt" >/dev/null
   "${k[@]}" wait --for=condition=complete "job/sharing-$attempt" --timeout=120s
   report="$("${k[@]}" logs "job/sharing-$attempt")"
-  grep -q '^possible shared key: e2e-shared ' <<<"$report" && break
+  grep -q '^possible shared key: e2e-shared ' <<<"$report" \
+    && grep -q '^possible shared key: (unknown key' <<<"$report" && break
   sleep 10
 done
 echo "$report"
 grep -q '^possible shared key: e2e-shared owner=shared-key-owner@example.com addresses=3 \[198.51.100.1 198.51.100.2 198.51.100.3\]$' <<<"$report" \
   || { echo "FAIL the shared key was not reported with its three addresses"; exit 1; }
 if grep -q 'e2e-single' <<<"$report"; then echo "FAIL a key used from one address was reported"; exit 1; fi
-grep -q '^key-sharing report: 1 key(s) used from 3 or more addresses in the last 7 days$' <<<"$report" \
+grep -q '^possible shared key: (unknown key: master, deleted or invalid) owner=unknown addresses=3 \[198.51.100.21 198.51.100.22 198.51.100.23\]$' <<<"$report" \
+  || { echo "FAIL calls with a never-issued key were not reported as an unknown key"; exit 1; }
+grep -q '^key-sharing report: 2 key(s) used from 3 or more addresses in the last 7 days$' <<<"$report" \
   || { echo "FAIL unexpected report summary"; exit 1; }
 
 step "backup and restore check"

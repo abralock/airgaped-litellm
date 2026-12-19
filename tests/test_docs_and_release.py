@@ -61,4 +61,5 @@ def test_operations_explains_the_key_sharing_report():
     assert "cronjob/litellm-key-sharing" in section
     assert "possible shared key:" in section
     assert "MIN_ADDRESSES" in section and "DAYS" in section
+    assert "(unknown key: master, deleted or invalid)" in section
     assert 'FROM \\"LiteLLM_SpendLogs\\"' in section  # the address check an operator runs once

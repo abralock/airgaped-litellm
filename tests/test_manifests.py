@@ -144,6 +144,8 @@ def test_key_sharing_report_cronjob(base):
     # The ingress appends the address it saw; earlier entries are whatever the client sent.
     assert "split_part(requester_ip_address, ',', -1)" in script
     assert "possible shared key:" in script
+    # Calls with a key that isn't in the database (master, deleted or never valid) are labelled as such.
+    assert "'(unknown key: master, deleted or invalid)'" in script
     pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert c["securityContext"]["allowPrivilegeEscalation"] is False
