@@ -63,7 +63,7 @@ curl -s localhost:4001/v1/chat/completions -H "Authorization: Bearer sk-<your ke
 
 To test the shared-key report, call with a made-up `-H "X-Forwarded-For: 10.0.0.1"` (then
 `.2`, `.3`): locally there's no ingress, so you can pretend to be different machines. Then
-run the report's query against the local database:
+run the report's query against the local database, from the `local-test/` folder:
 
 ```sh
 sed -n "/<<'SQL'/,/^ *SQL$/p" ../deploy/base/key-sharing.yaml | sed '1d;$d' | \
