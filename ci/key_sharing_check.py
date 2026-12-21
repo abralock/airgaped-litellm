@@ -1,11 +1,16 @@
-"""kind e2e: the litellm-key-sharing report flags a key used from several addresses (stdlib only).
+"""kind e2e: the litellm-key-sharing report flags shared and hoarded keys (stdlib only).
 
   python3 ci/key_sharing_check.py --base-url URL
-Creates two keys and calls a model with each, sending X-Forwarded-For as an ingress would:
-  e2e-shared  three different client addresses              -> must be reported
-  e2e-single  one client address, behind faked earlier hops  -> must not be reported
+Calls a model with each key, sending X-Forwarded-For as an ingress would:
+  shared-key-owner   e2e-shared  three different client addresses              -> shared key
+                     e2e-single  one client address, behind faked earlier hops  -> not a shared key
+                     (both keys together: four addresses)                      -> shared user
+  spread-keys-owner  three keys, one address each                              -> shared user only
 And calls with a key that was never issued, from three addresses (refused, but logged)
-                                                            -> reported as an unknown key
+                                                                               -> unknown key
+Key counts (no calls):
+  many-keys-owner    six keys                                                  -> too many keys
+  five-keys-owner    five keys, plus one that has already expired              -> not reported
 Master key from LITELLM_MASTER_KEY.
 """
 import argparse
@@ -20,6 +25,12 @@ CALLS = {
     "e2e-shared": ["198.51.100.1", "198.51.100.2", "203.0.113.50, 198.51.100.3"],
     "e2e-single": ["192.0.2.1, 198.51.100.9", "192.0.2.2, 198.51.100.9", "192.0.2.3, 198.51.100.9"],
 }
+
+SPREAD_OWNER = "spread-keys-owner@example.com"
+SPREAD_CALLS = {"e2e-spread-1": "198.51.100.31", "e2e-spread-2": "198.51.100.32", "e2e-spread-3": "198.51.100.33"}
+
+MANY_OWNER = "many-keys-owner@example.com"   # 6 keys: more than MAX_KEYS (5)
+FIVE_OWNER = "five-keys-owner@example.com"   # 5 usable keys + 1 expired: not more than 5
 
 UNKNOWN_KEY = "sk-e2e-never-issued"
 UNKNOWN_KEY_ADDRESSES = ["198.51.100.21", "198.51.100.22", "198.51.100.23"]
@@ -36,6 +47,27 @@ def call(base, path, key, body, forwarded_for=None):
             return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as err:
         return err.code, err.read().decode("utf-8", "replace")
+
+
+def new_user(base, master, email):
+    status, user = call(base, "/user/new", master,
+                        {"user_email": email, "user_role": "internal_user", "auto_create_key": False})
+    assert status == 200, (status, user)
+    return user["user_id"]
+
+
+def new_key(base, master, user_id, alias, duration="1h"):
+    status, gen = call(base, "/key/generate", master, {"key_alias": alias, "duration": duration, "user_id": user_id})
+    assert status == 200, (status, gen)
+    return gen["key"]
+
+
+def chat(base, key, forwarded_for):
+    status, out = call(base, "/v1/chat/completions", key,
+                       {"model": "bedrock/claude-haiku", "max_tokens": 8, "disable_fallbacks": True,
+                        "messages": [{"role": "user", "content": "ping"}]},
+                       forwarded_for)
+    assert status == 200, (forwarded_for, status, out)
 
 
 def main():
@@ -64,6 +96,18 @@ def main():
                            forwarded_for)
         assert status in (400, 401, 403), (forwarded_for, status, out)
     print(f"unknown key: {len(UNKNOWN_KEY_ADDRESSES)} refused calls")
+    spread = new_user(args.base_url, master, SPREAD_OWNER)
+    for alias, forwarded_for in SPREAD_CALLS.items():
+        chat(args.base_url, new_key(args.base_url, master, spread, alias), forwarded_for)
+    print(f"{SPREAD_OWNER}: {len(SPREAD_CALLS)} keys, one call each")
+    many = new_user(args.base_url, master, MANY_OWNER)
+    for n in range(6):
+        new_key(args.base_url, master, many, f"e2e-many-{n}")
+    five = new_user(args.base_url, master, FIVE_OWNER)
+    for n in range(5):
+        new_key(args.base_url, master, five, f"e2e-five-{n}")
+    new_key(args.base_url, master, five, "e2e-five-expired", duration="1s")
+    print(f"{MANY_OWNER}: 6 keys; {FIVE_OWNER}: 5 keys + 1 expired")
     return 0
 
 

@@ -1,6 +1,9 @@
-# Nightly report of keys used from several client addresses, a sign that a key is shared.
+# Nightly report of signs that keys are shared or hoarded:
+#   possible shared key:   one key used from MIN_ADDRESSES or more client addresses
+#   possible shared user:  one user's keys together used from MIN_ADDRESSES or more addresses
+#   too many keys:         a user holding more than MAX_KEYS usable keys
 # Read it with: kubectl -n <namespace> logs job/<latest litellm-key-sharing job>
-# Each finding is one line starting "possible shared key:", for log alerts to match.
+# Each finding is one line starting with one of those prefixes, for log alerts to match.
 # Addresses are the last X-Forwarded-For entry (the one the ingress added); earlier
 # entries come from the client and could be faked. See docs/operations.md.
 apiVersion: batch/v1
@@ -35,11 +38,12 @@ spec:
               command: ["/bin/sh", "-ec"]
               args:
                 - |
-                  for n in "$DAYS" "$MIN_ADDRESSES"; do
-                    case "$n" in ''|*[!0-9]*) echo "DAYS and MIN_ADDRESSES must be whole numbers" >&2; exit 2 ;; esac
+                  for n in "$DAYS" "$MIN_ADDRESSES" "$MAX_KEYS"; do
+                    case "$n" in ''|*[!0-9]*) echo "DAYS, MIN_ADDRESSES and MAX_KEYS must be whole numbers" >&2; exit 2 ;; esac
                   done
                   found="$(psql -v ON_ERROR_STOP=1 -At -h litellm-postgres -U litellm -d litellm \
-                    -v days="$DAYS" -v min_addresses="$MIN_ADDRESSES" <<'SQL'
+                    -v days="$DAYS" -v min_addresses="$MIN_ADDRESSES" -v max_keys="$MAX_KEYS" <<'SQL'
+                  -- 1. One key used from several addresses.
                   WITH calls AS (
                     SELECT api_key, trim(split_part(requester_ip_address, ',', -1)) AS address
                     FROM "LiteLLM_SpendLogs"
@@ -60,16 +64,53 @@ spec:
                   LEFT JOIN "LiteLLM_VerificationToken" t ON t.token = s.api_key
                   LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = t.user_id
                   ORDER BY s.addresses DESC;
+                  -- 2. One user's keys together used from several addresses: sharing spread over
+                  --    many keys, one per person, never shows up in 1.
+                  WITH calls AS (
+                    SELECT t.user_id, l.api_key, trim(split_part(l.requester_ip_address, ',', -1)) AS address
+                    FROM "LiteLLM_SpendLogs" l
+                    JOIN "LiteLLM_VerificationToken" t ON t.token = l.api_key
+                    WHERE l."startTime" > (now() AT TIME ZONE 'UTC') - make_interval(days => :days)
+                      AND coalesce(l.requester_ip_address, '') <> ''
+                      AND t.user_id IS NOT NULL
+                  ), shared AS (
+                    SELECT user_id, count(DISTINCT api_key) AS keys, count(DISTINCT address) AS addresses,
+                           string_agg(DISTINCT address, ' ' ORDER BY address) AS list
+                    FROM calls
+                    GROUP BY user_id
+                    HAVING count(DISTINCT api_key) >= 2 AND count(DISTINCT address) >= :min_addresses
+                  )
+                  SELECT 'possible shared user: ' || coalesce(u.user_email, s.user_id)
+                         || ' keys=' || s.keys || ' addresses=' || s.addresses || ' [' || s.list || ']'
+                  FROM shared s
+                  LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = s.user_id
+                  ORDER BY s.addresses DESC;
+                  -- 3. Users holding more than MAX_KEYS usable keys. Each UI login is a key in
+                  --    team litellm-dashboard; those don't count.
+                  SELECT 'too many keys: ' || coalesce(u.user_email, t.user_id) || ' active_keys=' || count(*)
+                  FROM "LiteLLM_VerificationToken" t
+                  LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = t.user_id
+                  WHERE t.user_id IS NOT NULL
+                    AND coalesce(t.team_id, '') <> 'litellm-dashboard'
+                    AND coalesce(t.blocked, false) = false
+                    AND (t.expires IS NULL OR t.expires > (now() AT TIME ZONE 'UTC'))
+                  GROUP BY t.user_id, u.user_email
+                  HAVING count(*) > :max_keys
+                  ORDER BY count(*) DESC;
                   SQL
                   )"
                   if [ -n "$found" ]; then echo "$found"; fi
-                  count="$(printf '%s' "$found" | grep -c . || true)"
-                  echo "key-sharing report: $count key(s) used from $MIN_ADDRESSES or more addresses in the last $DAYS days"
+                  lines() { printf '%s\n' "$found" | grep -c "^$1" || true; }
+                  echo "key-sharing report: $(lines 'possible shared key:') key(s) used from $MIN_ADDRESSES or more addresses in the last $DAYS days"
+                  echo "key-sharing report: $(lines 'possible shared user:') user(s) whose keys together were used from $MIN_ADDRESSES or more addresses in the last $DAYS days"
+                  echo "key-sharing report: $(lines 'too many keys:') user(s) with more than $MAX_KEYS active keys"
               env:
                 - name: DAYS
                   value: "7"
                 - name: MIN_ADDRESSES
                   value: "3"
+                - name: MAX_KEYS
+                  value: "5"
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:

@@ -96,3 +96,14 @@ def test_readme_kubernetes_tryout_uses_the_local_test_release():
     compose = yaml.safe_load((ROOT / "local-test/compose.yaml").read_text())
     tag = compose["services"]["litellm"]["image"].rsplit(":", 1)[1]
     assert f"TAG={tag};" in readme, tag
+
+
+def test_readme_report_command_passes_every_variable_the_sql_uses():
+    """The local report command feeds the CronJob's SQL to psql; a missing -v breaks it."""
+    sql = (ROOT / "deploy/base/key-sharing.yaml").read_text().split("<<'SQL'", 1)[1].split("SQL\n", 1)[0]
+    used = set(re.findall(r"(?<!:):([a-z_]+)", sql))
+    assert used, "no psql variables found"
+    readme = (ROOT / "README.md").read_text()
+    command = readme.split("docker compose exec -T postgres psql", 1)[1].split("\n", 1)[0]
+    for name in used:
+        assert f"-v {name}=" in command, name

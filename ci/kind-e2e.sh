@@ -94,7 +94,7 @@ LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/expiry_check.py" make --base-
 LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/expiry_check.py" verify --base-url http://127.0.0.1:14000 --state "$state"
 rm -f "$state"
 
-step "key-sharing report flags a key used from several addresses (litellm-key-sharing job)"
+step "key-sharing report flags shared keys, shared users and users with too many keys (litellm-key-sharing job)"
 LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/key_sharing_check.py" --base-url http://127.0.0.1:14000
 report=""
 # Spend logs are written in batches, so allow a few runs for the calls to show up.
@@ -103,7 +103,8 @@ for attempt in 1 2 3 4 5 6; do
   "${k[@]}" wait --for=condition=complete "job/sharing-$attempt" --timeout=120s
   report="$("${k[@]}" logs "job/sharing-$attempt")"
   grep -q '^possible shared key: e2e-shared ' <<<"$report" \
-    && grep -q '^possible shared key: (unknown key' <<<"$report" && break
+    && grep -q '^possible shared key: (unknown key' <<<"$report" \
+    && grep -q '^possible shared user: spread-keys-owner@example.com ' <<<"$report" && break
   sleep 10
 done
 echo "$report"
@@ -114,6 +115,18 @@ grep -q '^possible shared key: (unknown key: master, deleted or invalid) owner=u
   || { echo "FAIL calls with a never-issued key were not reported as an unknown key"; exit 1; }
 grep -q '^key-sharing report: 2 key(s) used from 3 or more addresses in the last 7 days$' <<<"$report" \
   || { echo "FAIL unexpected report summary"; exit 1; }
+grep -q '^possible shared user: spread-keys-owner@example.com keys=3 addresses=3 \[198.51.100.31 198.51.100.32 198.51.100.33\]$' <<<"$report" \
+  || { echo "FAIL a user whose keys were used from three addresses was not reported"; exit 1; }
+grep -q '^possible shared user: shared-key-owner@example.com keys=2 addresses=4 \[198.51.100.1 198.51.100.2 198.51.100.3 198.51.100.9\]$' <<<"$report" \
+  || { echo "FAIL the shared key's owner was not reported as a shared user"; exit 1; }
+if grep -q 'possible shared key: e2e-spread' <<<"$report"; then echo "FAIL a key used from one address was reported"; exit 1; fi
+grep -q '^too many keys: many-keys-owner@example.com active_keys=6$' <<<"$report" \
+  || { echo "FAIL a user with six keys was not reported"; exit 1; }
+if grep -q 'five-keys-owner' <<<"$report"; then echo "FAIL a user with five usable keys was reported"; exit 1; fi
+grep -q '^key-sharing report: 2 user(s) whose keys together were used from 3 or more addresses in the last 7 days$' <<<"$report" \
+  || { echo "FAIL unexpected shared-user summary"; exit 1; }
+grep -q '^key-sharing report: 1 user(s) with more than 5 active keys$' <<<"$report" \
+  || { echo "FAIL unexpected key-count summary"; exit 1; }
 
 step "backup and restore check"
 "${k[@]}" create job --from=cronjob/litellm-backup backup-now

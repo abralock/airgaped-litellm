@@ -138,6 +138,7 @@ def test_key_sharing_report_cronjob(base):
     env = env_of(c)
     assert env["DAYS"]["value"] == "7"
     assert env["MIN_ADDRESSES"]["value"] == "3"
+    assert env["MAX_KEYS"]["value"] == "5"
     assert env["PGPASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "litellm-postgres", "key": "POSTGRES_PASSWORD"}
     script = " ".join(c["command"] + c.get("args", []))
     assert '"LiteLLM_SpendLogs"' in script and "requester_ip_address" in script
@@ -146,6 +147,11 @@ def test_key_sharing_report_cronjob(base):
     assert "possible shared key:" in script
     # Calls with a key that isn't in the database (master, deleted or never valid) are labelled as such.
     assert "'(unknown key: master, deleted or invalid)'" in script
+    # v1.110.3-r7: one user's keys together used from several addresses (sharing spread
+    # over many keys hides from the per-key line), and users holding more than MAX_KEYS keys.
+    assert "possible shared user:" in script and "too many keys:" in script
+    # Each UI login is a key in team litellm-dashboard: logging in often isn't holding keys.
+    assert "team_id, '') <> 'litellm-dashboard'" in script
     pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert c["securityContext"]["allowPrivilegeEscalation"] is False
