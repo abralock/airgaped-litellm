@@ -8,6 +8,9 @@ Calls a model with each key, sending X-Forwarded-For as an ingress would:
   spread-keys-owner  three keys, one address each                              -> shared user only
 And calls with a key that was never issued, from three addresses (refused, but logged)
                                                                                -> unknown key
+  deleted-keys-owner e2e-deleted-shared three addresses, e2e-deleted-other one more,
+                     both deleted before the report runs                       -> still a shared key
+                                                                                  and a shared user
 Key counts (no calls):
   many-keys-owner    six keys                                                  -> too many keys
   five-keys-owner    five keys, plus one that has already expired              -> not reported
@@ -28,6 +31,10 @@ CALLS = {
 
 SPREAD_OWNER = "spread-keys-owner@example.com"
 SPREAD_CALLS = {"e2e-spread-1": "198.51.100.31", "e2e-spread-2": "198.51.100.32", "e2e-spread-3": "198.51.100.33"}
+
+DELETED_OWNER = "deleted-keys-owner@example.com"
+DELETED_CALLS = {"e2e-deleted-shared": ["198.51.100.41", "198.51.100.42", "198.51.100.43"],
+                 "e2e-deleted-other": ["198.51.100.44"]}
 
 MANY_OWNER = "many-keys-owner@example.com"   # 6 keys: more than MAX_KEYS (5)
 FIVE_OWNER = "five-keys-owner@example.com"   # 5 usable keys + 1 expired: not more than 5
@@ -100,6 +107,15 @@ def main():
     for alias, forwarded_for in SPREAD_CALLS.items():
         chat(args.base_url, new_key(args.base_url, master, spread, alias), forwarded_for)
     print(f"{SPREAD_OWNER}: {len(SPREAD_CALLS)} keys, one call each")
+    deleted = new_user(args.base_url, master, DELETED_OWNER)
+    keys = []
+    for alias, addresses in DELETED_CALLS.items():
+        keys.append(new_key(args.base_url, master, deleted, alias))
+        for forwarded_for in addresses:
+            chat(args.base_url, keys[-1], forwarded_for)
+    status, out = call(args.base_url, "/key/delete", master, {"keys": keys})
+    assert status == 200, (status, out)
+    print(f"{DELETED_OWNER}: {len(keys)} keys used, then deleted")
     many = new_user(args.base_url, master, MANY_OWNER)
     for n in range(6):
         new_key(args.base_url, master, many, f"e2e-many-{n}")

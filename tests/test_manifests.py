@@ -152,6 +152,9 @@ def test_key_sharing_report_cronjob(base):
     assert "possible shared user:" in script and "too many keys:" in script
     # Each UI login is a key in team litellm-dashboard: logging in often isn't holding keys.
     assert "team_id, '') <> 'litellm-dashboard'" in script
+    # Owners come from the spend log itself, so deleting keys before the 03:00 run hides nothing.
+    assert "metadata->>'user_api_key_user_id'" in script
+    assert "metadata->>'user_api_key_alias'" in script
     pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert c["securityContext"]["allowPrivilegeEscalation"] is False

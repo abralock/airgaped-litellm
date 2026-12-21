@@ -88,8 +88,9 @@ Bedrock API key (test) nothing changes. Existing keys can use it right away.
 **Upgrading to `v1.110.3-r7`:** only the nightly report changes. It adds
 `possible shared user:` lines (one user's keys together used from 3 or more addresses)
 and `too many keys:` lines (more than 5 usable keys), with a summary line for each. The
-existing `possible shared key:` lines and their summary are unchanged. Add the two new
-prefixes to your log alerts. The first report may list users who already hold many keys:
+existing `possible shared key:` lines and their summary are unchanged, except that keys
+deleted before the report runs are now listed by name and owner (read from the call log)
+instead of as an unknown key. Add the two new prefixes to your log alerts. The first report may list users who already hold many keys:
 see [A user who creates many keys](#a-user-who-creates-many-keys).
 
 ## Shared keys
@@ -115,10 +116,13 @@ key-sharing report: 1 user(s) with more than 5 active keys
 - `too many keys:` a user holding more than 5 usable keys (not expired, not blocked). Each
   UI login also creates a key in team `litellm-dashboard`; those aren't counted.
 
-A line for `(unknown key: master, deleted or invalid)` means calls with a key the gateway
-doesn't know: the master key, a deleted key, or a mistyped or guessed one (LiteLLM logs
-refused calls too). From several addresses, check whether the master key has leaked, or
-whether someone is trying keys.
+Owners and key names are read from the call log, which keeps them with every call, so
+deleting keys before 03:00 hides nothing: deleted keys are still listed by name and owner.
+A line for `(unknown key: master, deleted or invalid)` means calls with a key that has no
+name: the master key (`owner=default_user_id`), a mistyped or guessed key
+(`owner=unknown`; LiteLLM logs refused calls too), or a deleted key that never had a name.
+From several addresses, check whether the master key has leaked, or whether someone is
+trying keys.
 
 Read the latest report:
 
@@ -153,16 +157,16 @@ address, for example `https://litellm.example.internal`.
    GROUP BY user_id ORDER BY keys DESC LIMIT 10"
    ```
 
-2. **Before deleting anything, see whether the keys were used, and from how many
-   machines** (this needs the keys to still exist):
+2. **See whether the keys were used, and from how many machines** (works for deleted
+   keys too):
 
    ```sh
    kubectl -n litellm-prod exec litellm-postgres-0 -- psql -U litellm -d litellm -c "
-   SELECT count(DISTINCT l.api_key) AS keys_used,
-          count(DISTINCT trim(split_part(l.requester_ip_address, ',', -1))) AS addresses,
-          count(*) AS calls, round(sum(l.spend)::numeric, 2) AS spend
-   FROM \"LiteLLM_SpendLogs\" l JOIN \"LiteLLM_VerificationToken\" t ON t.token = l.api_key
-   WHERE t.user_id = '<user id>' AND l.\"startTime\" > now() - interval '30 days'"
+   SELECT count(DISTINCT api_key) AS keys_used,
+          count(DISTINCT trim(split_part(requester_ip_address, ',', -1))) AS addresses,
+          count(*) AS calls, round(sum(spend)::numeric, 2) AS spend
+   FROM \"LiteLLM_SpendLogs\"
+   WHERE metadata->>'user_api_key_user_id' = '<user id>' AND \"startTime\" > now() - interval '30 days'"
    ```
 
    Many addresses: the keys were handed out. No calls: they were only created.

@@ -104,7 +104,8 @@ for attempt in 1 2 3 4 5 6; do
   report="$("${k[@]}" logs "job/sharing-$attempt")"
   grep -q '^possible shared key: e2e-shared ' <<<"$report" \
     && grep -q '^possible shared key: (unknown key' <<<"$report" \
-    && grep -q '^possible shared user: spread-keys-owner@example.com ' <<<"$report" && break
+    && grep -q '^possible shared user: spread-keys-owner@example.com ' <<<"$report" \
+    && grep -q '^possible shared user: deleted-keys-owner@example.com ' <<<"$report" && break
   sleep 10
 done
 echo "$report"
@@ -113,7 +114,7 @@ grep -q '^possible shared key: e2e-shared owner=shared-key-owner@example.com add
 if grep -q 'e2e-single' <<<"$report"; then echo "FAIL a key used from one address was reported"; exit 1; fi
 grep -q '^possible shared key: (unknown key: master, deleted or invalid) owner=unknown addresses=3 \[198.51.100.21 198.51.100.22 198.51.100.23\]$' <<<"$report" \
   || { echo "FAIL calls with a never-issued key were not reported as an unknown key"; exit 1; }
-grep -q '^key-sharing report: 2 key(s) used from 3 or more addresses in the last 7 days$' <<<"$report" \
+grep -q '^key-sharing report: 3 key(s) used from 3 or more addresses in the last 7 days$' <<<"$report" \
   || { echo "FAIL unexpected report summary"; exit 1; }
 grep -q '^possible shared user: spread-keys-owner@example.com keys=3 addresses=3 \[198.51.100.31 198.51.100.32 198.51.100.33\]$' <<<"$report" \
   || { echo "FAIL a user whose keys were used from three addresses was not reported"; exit 1; }
@@ -123,7 +124,12 @@ if grep -q 'possible shared key: e2e-spread' <<<"$report"; then echo "FAIL a key
 grep -q '^too many keys: many-keys-owner@example.com active_keys=6$' <<<"$report" \
   || { echo "FAIL a user with six keys was not reported"; exit 1; }
 if grep -q 'five-keys-owner' <<<"$report"; then echo "FAIL a user with five usable keys was reported"; exit 1; fi
-grep -q '^key-sharing report: 2 user(s) whose keys together were used from 3 or more addresses in the last 7 days$' <<<"$report" \
+# Keys deleted before the report runs are still reported, with their name and owner.
+grep -q '^possible shared key: e2e-deleted-shared owner=deleted-keys-owner@example.com addresses=3 \[198.51.100.41 198.51.100.42 198.51.100.43\]$' <<<"$report" \
+  || { echo "FAIL a deleted key used from three addresses was not reported by name"; exit 1; }
+grep -q '^possible shared user: deleted-keys-owner@example.com keys=2 addresses=4 \[198.51.100.41 198.51.100.42 198.51.100.43 198.51.100.44\]$' <<<"$report" \
+  || { echo "FAIL a user who deleted their keys was not reported"; exit 1; }
+grep -q '^key-sharing report: 3 user(s) whose keys together were used from 3 or more addresses in the last 7 days$' <<<"$report" \
   || { echo "FAIL unexpected shared-user summary"; exit 1; }
 grep -q '^key-sharing report: 1 user(s) with more than 5 active keys$' <<<"$report" \
   || { echo "FAIL unexpected key-count summary"; exit 1; }

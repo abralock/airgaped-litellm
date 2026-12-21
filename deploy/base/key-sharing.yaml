@@ -43,44 +43,55 @@ spec:
                   done
                   found="$(psql -v ON_ERROR_STOP=1 -At -h litellm-postgres -U litellm -d litellm \
                     -v days="$DAYS" -v min_addresses="$MIN_ADDRESSES" -v max_keys="$MAX_KEYS" <<'SQL'
+                  -- Owners and key names come from the spend log itself (LiteLLM stores them with
+                  -- every call), so keys deleted before this runs are still reported. The key
+                  -- table is only a fallback.
                   -- 1. One key used from several addresses.
                   WITH calls AS (
-                    SELECT api_key, trim(split_part(requester_ip_address, ',', -1)) AS address
+                    SELECT api_key, trim(split_part(requester_ip_address, ',', -1)) AS address,
+                           nullif(metadata->>'user_api_key_alias', '') AS logged_alias,
+                           nullif(metadata->>'user_api_key_user_email', '') AS logged_email,
+                           coalesce(nullif(metadata->>'user_api_key_user_id', ''), nullif("user", '')) AS logged_user
                     FROM "LiteLLM_SpendLogs"
                     WHERE "startTime" > (now() AT TIME ZONE 'UTC') - make_interval(days => :days)
                       AND coalesce(requester_ip_address, '') <> ''
                   ), shared AS (
                     SELECT api_key, count(DISTINCT address) AS addresses,
-                           string_agg(DISTINCT address, ' ' ORDER BY address) AS list
+                           string_agg(DISTINCT address, ' ' ORDER BY address) AS list,
+                           max(logged_alias) AS logged_alias, max(logged_email) AS logged_email,
+                           max(logged_user) AS logged_user
                     FROM calls
                     GROUP BY api_key
                     HAVING count(DISTINCT address) >= :min_addresses
                   )
                   SELECT 'possible shared key: '
-                         || coalesce(t.key_alias, t.key_name, '(unknown key: master, deleted or invalid)')
-                         || ' owner=' || coalesce(u.user_email, t.user_id, 'unknown')
+                         || coalesce(t.key_alias, s.logged_alias, t.key_name, '(unknown key: master, deleted or invalid)')
+                         || ' owner=' || coalesce(u.user_email, s.logged_email, t.user_id, s.logged_user, 'unknown')
                          || ' addresses=' || s.addresses || ' [' || s.list || ']'
                   FROM shared s
                   LEFT JOIN "LiteLLM_VerificationToken" t ON t.token = s.api_key
-                  LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = t.user_id
+                  LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = coalesce(t.user_id, s.logged_user)
                   ORDER BY s.addresses DESC;
                   -- 2. One user's keys together used from several addresses: sharing spread over
                   --    many keys, one per person, never shows up in 1.
                   WITH calls AS (
-                    SELECT t.user_id, l.api_key, trim(split_part(l.requester_ip_address, ',', -1)) AS address
+                    SELECT coalesce(nullif(l.metadata->>'user_api_key_user_id', ''), nullif(l."user", ''), t.user_id) AS user_id,
+                           nullif(l.metadata->>'user_api_key_user_email', '') AS logged_email,
+                           l.api_key, trim(split_part(l.requester_ip_address, ',', -1)) AS address
                     FROM "LiteLLM_SpendLogs" l
-                    JOIN "LiteLLM_VerificationToken" t ON t.token = l.api_key
+                    LEFT JOIN "LiteLLM_VerificationToken" t ON t.token = l.api_key
                     WHERE l."startTime" > (now() AT TIME ZONE 'UTC') - make_interval(days => :days)
                       AND coalesce(l.requester_ip_address, '') <> ''
-                      AND t.user_id IS NOT NULL
                   ), shared AS (
                     SELECT user_id, count(DISTINCT api_key) AS keys, count(DISTINCT address) AS addresses,
-                           string_agg(DISTINCT address, ' ' ORDER BY address) AS list
+                           string_agg(DISTINCT address, ' ' ORDER BY address) AS list,
+                           max(logged_email) AS logged_email
                     FROM calls
+                    WHERE user_id IS NOT NULL
                     GROUP BY user_id
                     HAVING count(DISTINCT api_key) >= 2 AND count(DISTINCT address) >= :min_addresses
                   )
-                  SELECT 'possible shared user: ' || coalesce(u.user_email, s.user_id)
+                  SELECT 'possible shared user: ' || coalesce(u.user_email, s.logged_email, s.user_id)
                          || ' keys=' || s.keys || ' addresses=' || s.addresses || ' [' || s.list || ']'
                   FROM shared s
                   LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = s.user_id
