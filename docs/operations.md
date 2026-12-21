@@ -53,7 +53,7 @@ content, so the pods restart with the new config automatically.
    before the new gateway pods start.
 
 To ship a fix without a LiteLLM upgrade (for example a manifest change), tag the same
-version with the next revision: `v1.110.3-r7`.
+version with the next revision: `v1.110.3-r8`.
 
 **Upgrading to `v1.110.3-r3`:** keys now last at most 30 days with a $20 budget. Within 10
 minutes of the rollout, existing keys that expire more than 30 days from now are cut to
@@ -85,22 +85,44 @@ rollout, add the `InvokeDeepSeekInUsEast1` statement from [rollout.md](rollout.m
 to the gateway's IAM policy, or DeepSeek calls fail with `AccessDeniedException`. With a
 Bedrock API key (test) nothing changes. Existing keys can use it right away.
 
+**Upgrading to `v1.110.3-r7`:** only the nightly report changes. It adds
+`possible shared user:` lines (one user's keys together used from 3 or more addresses)
+and `too many keys:` lines (more than 5 usable keys), with a summary line for each. The
+existing `possible shared key:` lines and their summary are unchanged, except that keys
+deleted before the report runs are now listed by name and owner (read from the call log)
+instead of as an unknown key. Add the two new prefixes to your log alerts. The first report may list users who already hold many keys:
+see [A user who creates many keys](#a-user-who-creates-many-keys).
+
 ## Shared keys
 
-A key works for anyone who has it, so the gateway can't stop people sharing keys, but it
-can notice. LiteLLM records the client address of every call. Every night at 03:00 UTC
-the `litellm-key-sharing` job lists keys used from 3 or more addresses in the last 7
-days, one line per key:
+A key works for anyone who has it, and any user can create as many keys as they like
+(in the UI or with `/key/generate`; LiteLLM has no per-user limit). The gateway can't stop
+sharing, but it can notice. LiteLLM records the client address of every call. Every night
+at 03:00 UTC the `litellm-key-sharing` job reports three things, one line per finding:
 
 ```
 possible shared key: build-scripts owner=jane@example.com addresses=4 [10.1.2.3 10.1.7.9 10.4.0.2 10.4.0.8]
+possible shared user: sam@example.com keys=6 addresses=6 [10.1.2.3 10.1.4.4 10.2.0.7 10.2.0.9 10.3.1.1 10.4.0.5]
+too many keys: sam@example.com active_keys=14
 key-sharing report: 1 key(s) used from 3 or more addresses in the last 7 days
+key-sharing report: 1 user(s) whose keys together were used from 3 or more addresses in the last 7 days
+key-sharing report: 1 user(s) with more than 5 active keys
 ```
 
-A line for `(unknown key: master, deleted or invalid)` means calls with a key the gateway
-doesn't know: the master key, a deleted key, or a mistyped or guessed one (LiteLLM logs
-refused calls too). From several addresses, check whether the master key has leaked, or
-whether someone is trying keys.
+- `possible shared key:` one key used from 3 or more addresses in the last 7 days.
+- `possible shared user:` one user's keys **together** used from 3 or more addresses (and
+  at least 2 of their keys used). This catches a user who creates a key per person and
+  hands them out: each key alone has one address and never shows up as a shared key.
+- `too many keys:` a user holding more than 5 usable keys (not expired, not blocked). Each
+  UI login also creates a key in team `litellm-dashboard`; those aren't counted.
+
+Owners and key names are read from the call log, which keeps them with every call, so
+deleting keys before 03:00 hides nothing: deleted keys are still listed by name and owner.
+A line for `(unknown key: master, deleted or invalid)` means calls with a key that has no
+name: the master key (`owner=default_user_id`), a mistyped or guessed key
+(`owner=unknown`; LiteLLM logs refused calls too), or a deleted key that never had a name.
+From several addresses, check whether the master key has leaked, or whether someone is
+trying keys.
 
 Read the latest report:
 
@@ -111,13 +133,72 @@ kubectl -n litellm-prod logs job/<latest litellm-key-sharing job>
 
 Run it now with
 `kubectl -n litellm-prod create job --from=cronjob/litellm-key-sharing sharing-manual-$(date +%s)`.
-If your log platform collects pod logs, alert on lines starting `possible shared key:`.
+If your log platform collects pod logs, alert on lines starting `possible shared key:`,
+`possible shared user:` or `too many keys:`.
 
-A listed key isn't proof of sharing: laptops change address between office, VPN and
-home, and one person may use several machines. Ask the owner first. If the key is
+A listed key or user isn't proof of sharing: laptops change address between office, VPN
+and home, and one person may use several machines. Ask the owner first. If a key is
 shared, delete it in the UI (**Virtual Keys**), and invite the other people as users of
-their own. Change the window and threshold with `DAYS` and `MIN_ADDRESSES` in
-`deploy/base/key-sharing.yaml`.
+their own. Change the window and thresholds with `DAYS`, `MIN_ADDRESSES` and `MAX_KEYS`
+in `deploy/base/key-sharing.yaml`.
+
+### A user who creates many keys
+
+Set `ADMIN_KEY` to the master key (or your named admin's key) and `GW` to the gateway's
+address, for example `https://litellm.example.internal`.
+
+1. **See who holds the most keys** (UI login keys excluded):
+
+   ```sh
+   kubectl -n litellm-prod exec litellm-postgres-0 -- psql -U litellm -d litellm -c "
+   SELECT user_id, count(*) AS keys, min(created_at)::timestamp(0) AS first, max(created_at)::timestamp(0) AS last
+   FROM \"LiteLLM_VerificationToken\"
+   WHERE user_id IS NOT NULL AND coalesce(team_id, '') <> 'litellm-dashboard'
+   GROUP BY user_id ORDER BY keys DESC LIMIT 10"
+   ```
+
+2. **See whether the keys were used, and from how many machines** (works for deleted
+   keys too):
+
+   ```sh
+   kubectl -n litellm-prod exec litellm-postgres-0 -- psql -U litellm -d litellm -c "
+   SELECT count(DISTINCT api_key) AS keys_used,
+          count(DISTINCT trim(split_part(requester_ip_address, ',', -1))) AS addresses,
+          count(*) AS calls, round(sum(spend)::numeric, 2) AS spend
+   FROM \"LiteLLM_SpendLogs\"
+   WHERE metadata->>'user_api_key_user_id' = '<user id>' AND \"startTime\" > now() - interval '30 days'"
+   ```
+
+   Many addresses: the keys were handed out. No calls: they were only created.
+
+3. **Stop that user creating keys.** As `internal_user_viewer` their keys still call
+   models, but creating keys is refused:
+
+   ```sh
+   curl -s $GW/user/update -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
+     -d '{"user_id":"<user id>","user_role":"internal_user_viewer"}'
+   ```
+
+4. **Delete their keys**, then create one for them yourself if they should keep access
+   (admins can create keys for a viewer):
+
+   ```sh
+   KEYS=$(curl -s "$GW/key/list?user_id=<user id>&size=100" -H "Authorization: Bearer $ADMIN_KEY" \
+     | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin)["keys"]))')
+   curl -s $GW/key/delete -H "Authorization: Bearer $ADMIN_KEY" -H 'Content-Type: application/json' \
+     -d "{\"keys\": $KEYS}"
+   ```
+
+   `size=100` lists up to 100 keys; repeat until the list is empty.
+
+To stop everyone except admins from creating keys, add this under `litellm_settings:` in
+`deploy/base/config.yaml` and apply the overlay. Users then get every key from an admin:
+
+```yaml
+  key_generation_settings:
+    personal_key_generation:
+      allowed_user_roles: ["proxy_admin"]
+```
 
 **Check once after installing** that LiteLLM sees real client addresses rather than one
 address for everyone (for example a load balancer in front of the ingress that doesn't

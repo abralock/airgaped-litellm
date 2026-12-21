@@ -68,7 +68,7 @@ run the report's query against the local database, from the `local-test/` folder
 
 ```sh
 sed -n "/<<'SQL'/,/^ *SQL$/p" ../deploy/base/key-sharing.yaml | sed '1d;$d' | \
-  docker compose exec -T postgres psql -U litellm -d litellm -At -v days=7 -v min_addresses=3
+  docker compose exec -T postgres psql -U litellm -d litellm -At -v days=7 -v min_addresses=3 -v max_keys=5
 ```
 
 `local/llama` exists only in `local-test/`; the Kubernetes config doesn't have it.
@@ -87,7 +87,7 @@ variables.
 so `REPO` finds `local-test/.env`:
 
 ```sh
-TAG=v1.110.3-r6; NS=litellm-test
+TAG=v1.110.3-r7; NS=litellm-test
 REPO="$(git rev-parse --show-toplevel)"   # this repository
 mkdir ~/litellm-k8s && cd ~/litellm-k8s
 gh release download $TAG -R abralock/airgaped-litellm -p "airgaped-litellm-deploy-$TAG.tar.gz*"

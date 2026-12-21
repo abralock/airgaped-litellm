@@ -63,6 +63,22 @@ def test_operations_explains_the_key_sharing_report():
     assert "MIN_ADDRESSES" in section and "DAYS" in section
     assert "(unknown key: master, deleted or invalid)" in section
     assert 'FROM \\"LiteLLM_SpendLogs\\"' in section  # the address check an operator runs once
+    assert "possible shared user:" in section and "too many keys:" in section
+    assert "MAX_KEYS" in section
+    # What to do about a user who creates many keys: stop them creating more, then delete.
+    assert '"user_role":"internal_user_viewer"' in section
+    assert "/key/delete" in section
+
+
+def test_operations_has_the_r7_upgrade_note():
+    ops = (ROOT / "docs/operations.md").read_text()
+    note = ops.split("**Upgrading to `v1.110.3-r7`:**", 1)[1].split("\n\n**", 1)[0]
+    assert "possible shared user:" in note and "too many keys:" in note
+
+
+def test_user_docs_mention_the_key_count_report():
+    users = (ROOT / "docs/users.md").read_text()
+    assert "more than 5" in users
 
 
 def test_operations_explains_removing_existing_budgets():

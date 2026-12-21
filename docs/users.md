@@ -16,10 +16,12 @@ Limits:
   and admins can see who spent what.
 
 Your key is personal: don't share it, and don't put it in shared code or config. Its
-spend is recorded under your name, and the gateway reports keys used from several
-computers to the admins. If a teammate needs access, ask your admin to invite them.
+spend is recorded under your name, and the gateway tells the admins when a key, or your
+keys together, are used from several computers. If a teammate needs access, ask your admin to invite them.
 
 Delete a key in the UI as soon as you stop using it, or if it may have leaked.
+Keep to the keys you need: admins are told about anyone holding more than 5 keys that
+haven't expired.
 
 ## Models
 
