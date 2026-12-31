@@ -92,7 +92,7 @@ spec:
                   SQL
                   )"
                   if [ -n "$changed" ]; then echo "$changed"; fi
-                  echo "weekly-limits: $(printf '%s' "$changed" | grep -c '^weekly limit: ' || true) change(s); default \$$DEFAULT_LIMIT_USD a week, resets Monday 00:00 $TIMEZONE"
+                  echo "weekly-limits: $(printf '%s' "$changed" | grep -c '^weekly limit: ' || true) change(s); default $DEFAULT_LIMIT_USD USD a week, resets Monday 00:00 $TIMEZONE"
               env:
                 - name: DEFAULT_LIMIT_USD
                   value: "500"

@@ -206,3 +206,15 @@ def test_weekly_limits_job_matches_the_gateway_config(base):
     assert float(env["DEFAULT_LIMIT_USD"]["value"]) == params["max_budget"]
     assert params["budget_duration"] == "7d"
     assert env["TIMEZONE"]["value"] == config["litellm_settings"]["timezone"]
+
+
+def test_job_scripts_have_no_kubernetes_dollar_escapes(base):
+    """Kubernetes turns $$ in a container's command and args into $, and $(NAME) into the
+    value of the container's env var NAME, so such a script runs differently from what the
+    manifest shows. ($(command) is left alone.)"""
+    for cj in (o for o in base if o["kind"] == "CronJob"):
+        (c,) = containers(cj)
+        script = " ".join(c["command"] + c.get("args", []))
+        assert "$$" not in script, cj["metadata"]["name"]
+        for name in env_of(c):
+            assert f"$({name})" not in script, (cj["metadata"]["name"], name)

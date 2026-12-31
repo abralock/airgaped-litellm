@@ -158,7 +158,7 @@ rm -f "$state"
 "${k[@]}" wait --for=condition=complete job/limits-again --timeout=300s
 again="$("${k[@]}" logs job/limits-again)"
 echo "$again"
-grep -q '^weekly-limits: 0 change(s); default \$500 a week, resets Monday 00:00 Asia/Taipei$' <<<"$again" \
+grep -q '^weekly-limits: 0 change(s); default 500 USD a week, resets Monday 00:00 Asia/Taipei$' <<<"$again" \
   || { echo "FAIL a second run changed limits again"; exit 1; }
 
 step "backup and restore check"
