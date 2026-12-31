@@ -1,0 +1,116 @@
+# Weekly spending limits, one per person, covering all their keys (personal and team):
+#   - a person's own metadata weekly_limit_usd, if an admin set one, otherwise
+#   - the highest weekly_limit_usd in the metadata of their teams, but at least
+#   - DEFAULT_LIMIT_USD (keep it equal to max_budget in config.yaml).
+# Every 10 minutes it sets each person's LiteLLM limit to that, so joining or leaving a
+# team, or changing a team's weekly_limit_usd, takes effect within 10 minutes. LiteLLM
+# itself enforces the limit and resets spend every Monday 00:00 in TIMEZONE.
+# Each change is logged as one line: weekly limit: <user> <old> -> <new> (<why>)
+# Don't edit a user's budget in the UI: this job puts it back. See docs/operations.md.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: litellm-weekly-limits
+  labels:
+    app.kubernetes.io/name: litellm-weekly-limits
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: litellm-weekly-limits
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: weekly-limits
+              image: ghcr.io/abralock/airgaped-litellm-postgres
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  case "$DEFAULT_LIMIT_USD" in ''|*[!0-9.]*|*.*.*|.*|*.) echo "DEFAULT_LIMIT_USD must be a number of dollars, like 500" >&2; exit 2 ;; esac
+                  case "$TIMEZONE" in ''|*[!A-Za-z0-9/_+-]*) echo "TIMEZONE must be a timezone name, like Asia/Taipei" >&2; exit 2 ;; esac
+                  changed="$(psql -q -v ON_ERROR_STOP=1 -At -h litellm-postgres -U litellm -d litellm \
+                    -v default_limit="$DEFAULT_LIMIT_USD" -v tz="$TIMEZONE" <<'SQL'
+                  -- Everyone's weekly limit: a person's own weekly_limit_usd if an admin set one, otherwise
+                  -- the highest weekly_limit_usd of their teams, but never below DEFAULT_LIMIT_USD.
+                  WITH wanted AS (
+                    SELECT u.user_id, u.user_email, u.max_budget AS old_limit,
+                           CASE
+                             WHEN u.metadata->>'weekly_limit_usd' ~ '^[0-9]+(\.[0-9]+)?$'
+                               THEN (u.metadata->>'weekly_limit_usd')::float8
+                             ELSE greatest(:default_limit::float8, coalesce(team.limit_usd, 0))
+                           END AS new_limit,
+                           CASE
+                             WHEN u.metadata->>'weekly_limit_usd' ~ '^[0-9]+(\.[0-9]+)?$' THEN 'person'
+                             WHEN team.limit_usd > :default_limit::float8 THEN 'team ' || team.alias
+                             ELSE 'default'
+                           END AS source,
+                           -- No weekly period yet (new to limits, or set up before r8): start one now.
+                           (u.budget_duration IS DISTINCT FROM '7d' OR u.budget_reset_at IS NULL) AS starting
+                    FROM "LiteLLM_UserTable" u
+                    LEFT JOIN LATERAL (
+                      SELECT (t.metadata->>'weekly_limit_usd')::float8 AS limit_usd, coalesce(t.team_alias, t.team_id) AS alias
+                      FROM "LiteLLM_TeamTable" t
+                      WHERE t.team_id = ANY (u.teams) AND t.metadata->>'weekly_limit_usd' ~ '^[0-9]+(\.[0-9]+)?$'
+                      ORDER BY 1 DESC, 2
+                      LIMIT 1
+                    ) team ON true
+                    WHERE u.user_id <> 'default_user_id'
+                  )
+                  UPDATE "LiteLLM_UserTable" u
+                  SET max_budget = w.new_limit,
+                      budget_duration = '7d',
+                      -- The current week runs from Monday 00:00 in :tz; LiteLLM resets spend at its end.
+                      budget_reset_at = CASE WHEN w.starting
+                        THEN ((date_trunc('week', now() AT TIME ZONE :'tz') + interval '7 days') AT TIME ZONE :'tz') AT TIME ZONE 'UTC'
+                        ELSE u.budget_reset_at END,
+                      -- Spend counted against a new period is what the person spent since Monday, not
+                      -- everything since their account was created.
+                      spend = CASE WHEN w.starting THEN (
+                        SELECT coalesce(sum(l.spend), 0) FROM "LiteLLM_SpendLogs" l
+                        WHERE l."startTime" >= (date_trunc('week', now() AT TIME ZONE :'tz') AT TIME ZONE :'tz') AT TIME ZONE 'UTC'
+                          AND coalesce(nullif(l.metadata->>'user_api_key_user_id', ''), nullif(l."user", '')) = u.user_id)
+                        ELSE u.spend END
+                  FROM wanted w
+                  WHERE u.user_id = w.user_id
+                    AND (w.starting OR u.max_budget IS DISTINCT FROM w.new_limit)
+                  RETURNING 'weekly limit: ' || coalesce(w.user_email, w.user_id)
+                            || ' ' || coalesce(w.old_limit::text, 'none') || ' -> ' || w.new_limit || ' (' || w.source || ')';
+                  SQL
+                  )"
+                  if [ -n "$changed" ]; then echo "$changed"; fi
+                  echo "weekly-limits: $(printf '%s' "$changed" | grep -c '^weekly limit: ' || true) change(s); default \$$DEFAULT_LIMIT_USD a week, resets Monday 00:00 $TIMEZONE"
+              env:
+                - name: DEFAULT_LIMIT_USD
+                  value: "500"
+                - name: TIMEZONE
+                  value: Asia/Taipei
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-postgres
+                      key: POSTGRES_PASSWORD
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi

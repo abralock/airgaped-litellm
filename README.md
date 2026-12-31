@@ -87,7 +87,7 @@ variables.
 so `REPO` finds `local-test/.env`:
 
 ```sh
-TAG=v1.110.3-r7; NS=litellm-test
+TAG=v1.110.3-r8; NS=litellm-test
 REPO="$(git rev-parse --show-toplevel)"   # this repository
 mkdir ~/litellm-k8s && cd ~/litellm-k8s
 gh release download $TAG -R abralock/airgaped-litellm -p "airgaped-litellm-deploy-$TAG.tar.gz*"
@@ -225,7 +225,7 @@ Your PC
       │                                     (allowed by NetworkPolicy "litellm-egress-external")
       │
       ├─ Job      litellm-migrate-<tag>   ran once: created the database tables, then stopped
-      ├─ CronJobs backup (02:00) · key-sharing report (03:00) · key expiry (every 10 min)
+      ├─ CronJobs backup (02:00) · key-sharing report (03:00) · key expiry + weekly limits (every 10 min)
       └─ NetworkPolicies: firewall rules. The gateway may reach only Postgres, DNS, Bedrock and the corporate LiteLLM
 ```
 
@@ -251,7 +251,7 @@ the gateway expects the tables to exist.
 | How you run it | `docker compose up` | `kubectl apply`; Kubernetes keeps it running |
 | If a container crashes | stays down unless a restart policy is set | restarted automatically |
 | How you reach it | port 4001 directly | port-forward (PC) or Ingress (company) |
-| Extras | none | nightly backup, key-sharing report, firewall rules |
+| Extras | none | nightly backup, key-sharing report, weekly limits, firewall rules |
 
 On the company cluster the picture is the same, with three changes: an **Ingress**
 replaces the port-forward (people use `https://<your hostname>`), the images come from

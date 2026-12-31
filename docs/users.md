@@ -12,8 +12,10 @@ key. Your admin sends you an invite link to get started.
 Limits:
 
 - Each key expires after at most **30 days**. Create a new one when that happens.
-- There's no spending limit, but every call is recorded against your key and your name,
-  and admins can see who spent what.
+- You may spend **$500 a week** across all your keys, or more if your team allows it.
+  It resets every Monday 00:00 Taiwan time. When you reach it, calls fail with
+  `ExceededBudget ... over budget` until then; ask your admin if you need more.
+- Every call is recorded against your key and your name, and admins can see who spent what.
 
 Your key is personal: don't share it, and don't put it in shared code or config. Its
 spend is recorded under your name, and the gateway tells the admins when a key, or your
@@ -67,4 +69,5 @@ and point the tool at it (`SSL_CERT_FILE` for Python).
 
 ## See your usage
 
-The UI's **Usage** page shows your spend per key and model.
+The UI's **Usage** page shows your spend per key and model. Your spend this week and your
+weekly limit are on your user page.

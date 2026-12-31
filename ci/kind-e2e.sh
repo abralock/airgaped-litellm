@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the Kubernetes manifests on a throwaway kind cluster:
 # secrets (as docs/rollout.md creates them) -> database step -> gateway -> smoke test ->
-# key expiry -> key-sharing report -> backup.
+# key expiry -> key-sharing report -> weekly limits -> backup.
 # Usage: ci/kind-e2e.sh   (IMAGE=... to test another tag; KEEP_CLUSTER=1 to keep it)
 set -euo pipefail
 
@@ -133,6 +133,33 @@ grep -q '^key-sharing report: 3 user(s) whose keys together were used from 3 or 
   || { echo "FAIL unexpected shared-user summary"; exit 1; }
 grep -q '^key-sharing report: 1 user(s) with more than 5 active keys$' <<<"$report" \
   || { echo "FAIL unexpected key-count summary"; exit 1; }
+
+step "everyone gets one weekly limit, resetting Monday 00:00 Taiwan time (litellm-weekly-limits job)"
+state="$(mktemp)"
+LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/weekly_limits_check.py" make --base-url http://127.0.0.1:14000 --state "$state"
+# limit-old stands for a user created before r8: no limit, no weekly period.
+"${k[@]}" exec litellm-postgres-0 -- psql -v ON_ERROR_STOP=1 -U litellm -d litellm -c \
+  "UPDATE \"LiteLLM_UserTable\" SET max_budget = NULL, budget_duration = NULL, budget_reset_at = NULL WHERE user_id = 'limit-old'"
+"${k[@]}" create job --from=cronjob/litellm-weekly-limits limits-now
+"${k[@]}" wait --for=condition=complete job/limits-now --timeout=300s
+limits="$("${k[@]}" logs job/limits-now)"
+echo "$limits"
+grep -q '^weekly limit: limit-team@example.com 500 -> 1000 (team E2E Big Team)$' <<<"$limits" \
+  || { echo "FAIL a member of a team with weekly_limit_usd 1000 was not raised to 1000"; exit 1; }
+grep -q '^weekly limit: limit-person@example.com 500 -> 1e-05 (person)$' <<<"$limits" \
+  || grep -q '^weekly limit: limit-person@example.com 500 -> 0.00001 (person)$' <<<"$limits" \
+  || { echo "FAIL a person's own weekly_limit_usd was not applied"; exit 1; }
+grep -q '^weekly limit: limit-old@example.com none -> 500 (default)$' <<<"$limits" \
+  || { echo "FAIL a user without a limit did not get the default"; exit 1; }
+if grep -q 'limit-default@' <<<"$limits"; then echo "FAIL a user already at the default was changed"; exit 1; fi
+LITELLM_MASTER_KEY=sk-e2e-master python3 "$root/ci/weekly_limits_check.py" verify --base-url http://127.0.0.1:14000 --state "$state"
+rm -f "$state"
+"${k[@]}" create job --from=cronjob/litellm-weekly-limits limits-again
+"${k[@]}" wait --for=condition=complete job/limits-again --timeout=300s
+again="$("${k[@]}" logs job/limits-again)"
+echo "$again"
+grep -q '^weekly-limits: 0 change(s); default \$500 a week, resets Monday 00:00 Asia/Taipei$' <<<"$again" \
+  || { echo "FAIL a second run changed limits again"; exit 1; }
 
 step "backup and restore check"
 "${k[@]}" create job --from=cronjob/litellm-backup backup-now

@@ -121,7 +121,7 @@ digests, so import the images **with all platforms and digests unchanged**. With
 scan it there, then push it to your Harbor project:
 
 ```sh
-TAG=v1.110.3-r7
+TAG=v1.110.3-r8
 HARBOR=harbor.example.internal/platform       # your Harbor project
 LITELLM_DIGEST=sha256:<from the release notes>
 POSTGRES_DIGEST=sha256:<from the release notes>

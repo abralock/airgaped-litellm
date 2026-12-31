@@ -32,14 +32,21 @@ model_list:
 
 litellm_settings:
   drop_params: true
+  # Weekly limits (same as deploy/base): reset every Monday 00:00 Taiwan time.
+  timezone: Asia/Taipei
+  budget_reset_time: "00:00"
   default_internal_user_params:
     user_role: internal_user
+    max_budget: 500
+    budget_duration: 7d
   default_key_generate_params:
     duration: 30d
   upperbound_key_generate_params:
     duration: 30d
 
 general_settings:
+  # A person's weekly limit covers their team keys too, not only their personal keys.
+  apply_user_budget_to_team_keys: true
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   store_model_in_db: false

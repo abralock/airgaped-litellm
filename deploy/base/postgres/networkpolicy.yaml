@@ -1,5 +1,5 @@
 # Postgres accepts connections only from the gateway and the migration, backup,
-# key-expiry and key-sharing jobs.
+# key-expiry, key-sharing and weekly-limits jobs.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -26,6 +26,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: litellm-key-sharing
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: litellm-weekly-limits
       ports:
         - port: 5432
           protocol: TCP
