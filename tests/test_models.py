@@ -69,12 +69,19 @@ def test_local_env_is_not_committed():
     assert "local-test/.env" in (ROOT / ".gitignore").read_text().splitlines()
 
 
-def test_keys_last_30_days_and_nothing_has_a_budget():
-    """Spend isn't capped (v1.110.3-r5); a key's lifetime still is."""
+def test_keys_last_30_days_and_people_have_a_weekly_limit():
+    """v1.110.3-r8: each person has one weekly limit ($500 unless their team allows more),
+    reset every Monday 00:00 Taiwan time, covering team keys too. Keys have no limit of
+    their own; their lifetime is still capped."""
     settings = BASE["litellm_settings"]
     for params in ("default_key_generate_params", "upperbound_key_generate_params"):
         assert settings[params] == {"duration": "30d"}, params
-    assert settings["default_internal_user_params"] == {"user_role": "internal_user"}
+    assert settings["default_internal_user_params"] == {
+        "user_role": "internal_user", "max_budget": 500, "budget_duration": "7d",
+    }
+    assert settings["timezone"] == "Asia/Taipei"
+    assert settings["budget_reset_time"] == "00:00"
+    assert BASE["general_settings"]["apply_user_budget_to_team_keys"] is True
 
 
 def test_client_address_comes_from_the_ingress():
@@ -85,8 +92,10 @@ def test_client_address_comes_from_the_ingress():
 def test_user_docs_state_the_key_limits():
     users = (ROOT / "docs/users.md").read_text()
     assert "at most **30 days**" in users
-    assert "no spending limit" in users
-    assert "$20" not in users and "$50" not in users
+    assert "**$500 a week**" in users
+    assert "Monday 00:00 Taiwan time" in users
+    assert "no spending limit" not in users
+    assert not re.search(r"\$(20|50)\b", users)  # the r3 key and user budgets
 
 
 def test_readme_kubernetes_tryout_uses_the_local_test_release():

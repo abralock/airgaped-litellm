@@ -1,4 +1,6 @@
-from conftest import containers, find
+import yaml
+
+from conftest import ROOT, containers, find
 
 
 def env_of(container):
@@ -90,7 +92,9 @@ def test_netpols(base):
     pg = find(base, "NetworkPolicy", "litellm-postgres-ingress")
     assert pg["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "litellm-postgres"
     allowed = {f["podSelector"]["matchLabels"]["app.kubernetes.io/name"] for f in pg["spec"]["ingress"][0]["from"]}
-    assert allowed == {"litellm", "litellm-backup", "litellm-migrate", "litellm-key-expiry", "litellm-key-sharing"}
+    assert allowed == {
+        "litellm", "litellm-backup", "litellm-migrate", "litellm-key-expiry", "litellm-key-sharing", "litellm-weekly-limits",
+    }
     assert pg["spec"]["ingress"][0]["ports"] == [{"port": 5432, "protocol": "TCP"}]
 
     eg = find(base, "NetworkPolicy", "litellm-egress-internal")
@@ -160,3 +164,57 @@ def test_key_sharing_report_cronjob(base):
     assert c["securityContext"]["allowPrivilegeEscalation"] is False
     labels = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
     assert labels["app.kubernetes.io/name"] == "litellm-key-sharing"
+
+
+def test_weekly_limits_cronjob(base):
+    """v1.110.3-r8: everyone has one weekly limit across all their keys: DEFAULT_LIMIT_USD,
+    raised by a team's weekly_limit_usd, or a person's own weekly_limit_usd."""
+    cj = find(base, "CronJob", "litellm-weekly-limits")
+    assert cj["spec"]["schedule"] == "*/10 * * * *"
+    assert cj["spec"]["concurrencyPolicy"] == "Forbid"
+    (c,) = containers(cj)
+    assert c["image"].startswith("ghcr.io/abralock/airgaped-litellm-postgres")
+    env = env_of(c)
+    assert env["DEFAULT_LIMIT_USD"]["value"] == "500"
+    assert env["TIMEZONE"]["value"] == "Asia/Taipei"
+    assert env["PGPASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "litellm-postgres", "key": "POSTGRES_PASSWORD"}
+    script = " ".join(c["command"] + c.get("args", []))
+    assert 'UPDATE "LiteLLM_UserTable"' in script
+    assert "u.metadata->>'weekly_limit_usd'" in script and "t.metadata->>'weekly_limit_usd'" in script
+    assert "greatest(:default_limit::float8" in script  # a team can raise the default, not lower it
+    assert "u.user_id <> 'default_user_id'" in script  # the master key is never limited
+    assert "budget_duration = '7d'" in script
+    # A new weekly period counts only what the person spent since Monday 00:00 in TIMEZONE.
+    assert "date_trunc('week', now() AT TIME ZONE :'tz')" in script
+    assert "metadata->>'user_api_key_user_id'" in script
+    assert "weekly limit: " in script
+    pod = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert c["securityContext"]["allowPrivilegeEscalation"] is False
+    assert c["resources"]["requests"] and c["resources"]["limits"]
+    labels = cj["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
+    assert labels["app.kubernetes.io/name"] == "litellm-weekly-limits"
+
+
+def test_weekly_limits_job_matches_the_gateway_config(base):
+    """New users get their limit from the config straight away; the job must agree with it,
+    and with the timezone LiteLLM resets spend in."""
+    config = yaml.safe_load((ROOT / "deploy/base/config.yaml").read_text())
+    (c,) = containers(find(base, "CronJob", "litellm-weekly-limits"))
+    env = env_of(c)
+    params = config["litellm_settings"]["default_internal_user_params"]
+    assert float(env["DEFAULT_LIMIT_USD"]["value"]) == params["max_budget"]
+    assert params["budget_duration"] == "7d"
+    assert env["TIMEZONE"]["value"] == config["litellm_settings"]["timezone"]
+
+
+def test_job_scripts_have_no_kubernetes_dollar_escapes(base):
+    """Kubernetes turns $$ in a container's command and args into $, and $(NAME) into the
+    value of the container's env var NAME, so such a script runs differently from what the
+    manifest shows. ($(command) is left alone.)"""
+    for cj in (o for o in base if o["kind"] == "CronJob"):
+        (c,) = containers(cj)
+        script = " ".join(c["command"] + c.get("args", []))
+        assert "$$" not in script, cj["metadata"]["name"]
+        for name in env_of(c):
+            assert f"$({name})" not in script, (cj["metadata"]["name"], name)

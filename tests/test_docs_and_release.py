@@ -87,3 +87,21 @@ def test_operations_explains_removing_existing_budgets():
     note = ops.split("**Upgrading to `v1.110.3-r5`:**", 1)[1].split("\n\n**", 1)[0]
     assert 'UPDATE \\"LiteLLM_UserTable\\" SET max_budget = NULL' in note
     assert 'UPDATE \\"LiteLLM_VerificationToken\\" SET max_budget = NULL' in note
+
+
+def test_operations_explains_weekly_limits():
+    ops = (ROOT / "docs/operations.md").read_text()
+    section = ops.split("## Weekly limits", 1)[1].split("\n## ", 1)[0]
+    assert "cronjob/litellm-weekly-limits" in section
+    assert '"weekly_limit_usd"' in section
+    assert "Monday 00:00 Taiwan time" in section
+    assert "proxy_admin_viewer" in section  # how a project manager sees everyone's limits
+    assert 'FROM \\"LiteLLM_UserTable\\"' in section  # the weekly table
+    assert "replaces" in section  # /team/update and /user/update overwrite metadata
+    assert "weekly limit: " in section
+
+
+def test_operations_has_the_r8_upgrade_note():
+    ops = (ROOT / "docs/operations.md").read_text()
+    note = ops.split("**Upgrading to `v1.110.3-r8`:**", 1)[1].split("\n\n**", 1)[0]
+    assert "$500" in note and "since Monday" in note

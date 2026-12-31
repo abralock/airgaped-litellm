@@ -19,14 +19,15 @@ They live in `deploy/base/config.yaml` under `litellm_settings`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `default_internal_user_params` | `user_role: internal_user` | New users' role. No spending limit |
+| `default_internal_user_params` | `user_role: internal_user`, `max_budget: 500`, `budget_duration: 7d` | New users' role and weekly limit (USD) |
+| `timezone`, `budget_reset_time` | `Asia/Taipei`, `"00:00"` | Weekly limits reset Monday 00:00 Taiwan time |
 | `default_key_generate_params` | `duration: 30d` | Applied to keys created without an expiry |
 | `upperbound_key_generate_params` | `duration: 30d` | The longest any key may last |
 
-There are no budgets: spend is still recorded per key and per user (**Usage** in the UI),
-and the [shared-key report](#shared-keys) watches for misused keys. To cap spend again,
-add `max_budget` (USD) and `budget_duration` to `default_internal_user_params`, and
-`max_budget` to the two key settings, then set limits on existing users and keys in the UI.
+Each person has one [weekly limit](#weekly-limits) covering all their keys
+(`apply_user_budget_to_team_keys: true` under `general_settings`). Keys have no spending
+limit of their own. Spend is recorded per key and per user (**Usage** in the UI), and the
+[shared-key report](#shared-keys) watches for misused keys.
 
 LiteLLM applies the upper bound to admins too. The `litellm-key-expiry` job (every 10
 minutes) also makes sure no key expires more than 30 days from now, including keys
@@ -39,6 +40,79 @@ LiteLLM.
 
 After editing `config.yaml`, apply the overlay again. The ConfigMap's name changes with its
 content, so the pods restart with the new config automatically.
+
+## Weekly limits
+
+Everyone may spend **$500 a week** across all their keys, personal and team. Members of a
+team that allows more get that instead, and an admin can give one person their own limit.
+Spend resets every **Monday 00:00 Taiwan time**. Once someone reaches their limit, every
+call with any of their keys is refused (`ExceededBudget: User=... over budget`) until
+the reset. Admins' own accounts are limited too; only the master key has no limit.
+
+The `litellm-weekly-limits` job (every 10 minutes) sets each person's limit to:
+
+1. their own `"weekly_limit_usd"`, if an admin set one in their metadata, otherwise
+2. the highest `"weekly_limit_usd"` of their teams, but never less than
+3. `DEFAULT_LIMIT_USD` (500, in `deploy/base/weekly-limits.yaml`).
+
+So joining or leaving a team, or changing a team's limit, takes effect within 10 minutes.
+Don't change a user's budget in the UI: the job puts it back. LiteLLM's free version
+can't make someone a team admin, so only proxy admins change limits.
+
+Give a team $1000 a week per member (or create it with the same `metadata`):
+
+```sh
+curl https://<hostname>/team/update -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"team_id":"<team id>","metadata":{"weekly_limit_usd":1000}}'
+```
+
+Give one person their own limit, higher or lower than their teams' (remove
+`weekly_limit_usd` from their metadata to go back to the team or default limit):
+
+```sh
+curl https://<hostname>/user/update -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"user_id":"<user id>","metadata":{"weekly_limit_usd":800}}'
+```
+
+Each of `/team/update` and `/user/update` replaces the whole `metadata`, so include any other
+metadata keys the team or user already has (see `/team/info?team_id=...` or
+`/user/info?user_id=...`).
+
+Each change is logged as one line, `weekly limit: <user> <old> -> <new> (<why>)`:
+
+```sh
+kubectl -n litellm-prod get jobs -l app.kubernetes.io/name=litellm-weekly-limits
+kubectl -n litellm-prod logs job/<latest litellm-weekly-limits job>
+```
+
+To apply a change straight away:
+`kubectl -n litellm-prod create job --from=cronjob/litellm-weekly-limits limits-manual-$(date +%s)`.
+
+To change the default, edit `DEFAULT_LIMIT_USD` in `deploy/base/weekly-limits.yaml` and
+`max_budget` in `config.yaml` together. To change the reset time, edit `TIMEZONE` in the
+job together with `timezone` and `budget_reset_time` in `config.yaml`. LiteLLM's weekly
+reset is always on a Monday.
+
+### Letting a project manager see everyone's limits
+
+Invite them (or change their role) as **Proxy Admin Viewer** (`proxy_admin_viewer`).
+They see every user's weekly limit and spend on the **Internal Users** page, and every
+team on **Teams**, but can't change anything.
+
+For a table of everyone (admin, from the database):
+
+```sh
+kubectl -n litellm-prod exec litellm-postgres-0 -- psql -U litellm -d litellm -c "
+SELECT coalesce(u.user_email, u.user_id) AS person, u.max_budget AS weekly_limit_usd,
+       round(u.spend::numeric, 2) AS spent_this_week_usd,
+       to_char(u.budget_reset_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Taipei', 'YYYY-MM-DD HH24:MI') AS resets_taiwan_time,
+       (SELECT string_agg(coalesce(t.team_alias, t.team_id), ', ') FROM \"LiteLLM_TeamTable\" t
+         WHERE t.team_id = ANY (u.teams) AND t.team_id <> 'litellm-dashboard') AS teams
+FROM \"LiteLLM_UserTable\" u WHERE u.user_id <> 'default_user_id'
+ORDER BY u.spend DESC;"
+```
 
 ## Upgrading LiteLLM
 
@@ -53,7 +127,7 @@ content, so the pods restart with the new config automatically.
    before the new gateway pods start.
 
 To ship a fix without a LiteLLM upgrade (for example a manifest change), tag the same
-version with the next revision: `v1.110.3-r8`.
+version with the next revision: `v1.110.3-r9`.
 
 **Upgrading to `v1.110.3-r3`:** keys now last at most 30 days with a $20 budget. Within 10
 minutes of the rollout, existing keys that expire more than 30 days from now are cut to
@@ -92,6 +166,14 @@ existing `possible shared key:` lines and their summary are unchanged, except th
 deleted before the report runs are now listed by name and owner (read from the call log)
 instead of as an unknown key. Add the two new prefixes to your log alerts. The first report may list users who already hold many keys:
 see [A user who creates many keys](#a-user-who-creates-many-keys).
+
+**Upgrading to `v1.110.3-r8`:** [weekly limits](#weekly-limits). Within 10 minutes of the
+rollout everyone gets $500 a week, or their team's `weekly_limit_usd` once you set one.
+What counts against this first week is what each person spent since Monday 00:00 Taiwan
+time, so anyone who already spent more than their limit this week is blocked until next
+Monday: set team limits (or raise a person's) right after the rollout if that would hurt.
+The new `litellm-weekly-limits` job needs the updated Postgres NetworkPolicy, which is in
+the same bundle. Nothing changes in AWS.
 
 ## Shared keys
 

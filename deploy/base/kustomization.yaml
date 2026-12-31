@@ -11,6 +11,7 @@ resources:
   - backup.yaml
   - key-expiry.yaml
   - key-sharing.yaml
+  - weekly-limits.yaml
   - networkpolicies.yaml
   - ingress.yaml
 configMapGenerator:
